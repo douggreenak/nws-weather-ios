@@ -573,7 +573,7 @@ struct RadarSheetBody: View {
     @State private var product: RadarProduct = UserDefaults.standard.string(forKey: "radarProduct").flatMap(RadarProduct.init) ?? .baseReflectivity   // -radarProduct / -radarBase: demo hooks
     @State private var base: RadarBase = UserDefaults.standard.string(forKey: "radarBase").flatMap(RadarBase.init) ?? .apple
     private var region: RadarRegion? { RadarRegion.of(lat: snap.lat, lon: snap.lon) }
-    private var products: [RadarProduct] { RadarProduct.available(region: region, station: snap.radarStation) }
+    private var products: [RadarProduct] { RadarProduct.available(region: region, station: snap.radarStation, daylight: Astro.sunAltitude(Date(), lat: snap.lat, lon: snap.lon) > 2) }
     private var current: RadarProduct { products.contains(product) ? product : (products.first ?? .infrared) }
     private var source: RadarSource? { current.source(region: region, station: snap.radarStation) }
 

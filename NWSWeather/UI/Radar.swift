@@ -3,24 +3,52 @@ import MapKit
 
 // MARK: - NWS radar mosaics (NOAA/NCEP WMS) on an Apple Maps base
 
-/// Tile overlay that knows how many of its tiles are still downloading (so the map can show a loading wheel).
+/// Caps concurrent tile downloads (the NCEP/NOAA servers answer 403 when hammered) and lets the frame on screen go first.
+actor TileLimiter {
+    static let shared = TileLimiter()
+    private var running = 0
+    private let limit = 8
+    private var high: [CheckedContinuation<Void, Never>] = [], low: [CheckedContinuation<Void, Never>] = []
+    func acquire(priority: Bool) async {
+        if running < limit { running += 1; return }
+        await withCheckedContinuation { if priority { high.append($0) } else { low.append($0) } }
+    }
+    func release() {
+        if !high.isEmpty { high.removeFirst().resume() } else if !low.isEmpty { low.removeFirst().resume() } else { running -= 1 }
+    }
+}
+
+/// Tile overlay that downloads its own tiles (throttled, with retries) and knows how many are still in flight, so the map can show a loading wheel.
 class CountingTileOverlay: MKTileOverlay, @unchecked Sendable {
     private let lock = NSLock()
     private var inflight = 0
     var onChange: (() -> Void)?
+    /// Asked when a tile is requested: true for the frame being shown (or its neighbours), which is fetched first.
+    var wantsPriority: () -> Bool = { true }
     var isLoading: Bool { lock.lock(); defer { lock.unlock() }; return inflight > 0 }
-    override func loadTile(at path: MKTileOverlayPath, result: @escaping (Data?, Error?) -> Void) {
-        lock.lock(); inflight += 1; lock.unlock()
+    private func bump(_ d: Int) {
+        lock.lock(); inflight += d; lock.unlock()
         DispatchQueue.main.async { [weak self] in self?.onChange?() }
-        let finish: (Data?, Error?) -> Void = { [weak self] d, e in
-            result(d, e)
-            guard let self else { return }
-            self.lock.lock(); self.inflight -= 1; self.lock.unlock()
-            DispatchQueue.main.async { [weak self] in self?.onChange?() }
-        }
+    }
+    override func loadTile(at path: MKTileOverlayPath, result: @escaping (Data?, Error?) -> Void) {
+        bump(1)
+        let url = self.url(forTilePath: path)
+        let priority = Thread.isMainThread ? wantsPriority() : DispatchQueue.main.sync { wantsPriority() }
         let delay = UserDefaults.standard.double(forKey: "radarDelay")      // demo/test hook: -radarDelay <seconds> slows tile loading
-        if delay > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + delay) { super.loadTile(at: path, result: finish) } }
-        else { super.loadTile(at: path, result: finish) }
+        Task.detached { [weak self] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            await TileLimiter.shared.acquire(priority: priority)
+            var out: Data?
+            for attempt in 0..<5 {
+                if attempt > 0 { try? await Task.sleep(for: .milliseconds(500 * attempt + Int.random(in: 0...300))) }
+                var req = URLRequest(url: url, timeoutInterval: 15)
+                req.setValue("NWSWeatherApp/1.0 (iOS; weather.gov radar viewer)", forHTTPHeaderField: "User-Agent")
+                if let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200, d.starts(with: [0x89, 0x50]) { out = d; break }
+            }
+            await TileLimiter.shared.release()
+            result(out, out == nil ? URLError(.badServerResponse) : nil)
+            self?.bump(-1)
+        }
     }
 }
 
@@ -99,7 +127,7 @@ struct RadarMap: UIViewRepresentable {
             c.frames = frames; c.sourceKey = source
             c.baseOverlay = nil
             if base == .nws { let b = NWSBaseOverlay(); b.onChange = { [weak c] in c?.report() }; c.baseOverlay = b; m.addOverlay(b, level: .aboveLabels) }
-            c.overlays = frames.map { f in let o = WMSRadarOverlay(source: source, time: f); o.onChange = { [weak c] in c?.report() }; return o }
+            c.overlays = frames.enumerated().map { i, f in let o = WMSRadarOverlay(source: source, time: f); o.onChange = { [weak c] in c?.report() }; o.wantsPriority = { [weak c] in abs((c?.position ?? 0) - Double(i)) < 1.01 }; return o }
             for o in c.overlays { m.addOverlay(o, level: .aboveLabels) }
         }
         c.onLoading = onLoading
@@ -203,8 +231,9 @@ struct RadarPanel: View {
             }
             if player.failed {
                 VStack(spacing: 10) {
-                    Text("Radar imagery is unavailable right now.").font(.system(size: 14)).foregroundStyle(.white.opacity(0.85))
-                    Button("Try again") { Task { await player.load(src) } }.buttonStyle(.glass)
+                    Text(player.notOffered ? "The NWS doesn't publish this layer for this radar site. Try another layer." : "Radar imagery is unavailable right now.")
+                        .font(.system(size: 14)).foregroundStyle(.white.opacity(0.85)).multilineTextAlignment(.center)
+                    if !player.notOffered { Button("Try again") { Task { await player.load(src) } }.buttonStyle(.glass) }
                 }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.35))
             }
             if let d = player.currentDate {

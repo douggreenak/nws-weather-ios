@@ -99,8 +99,9 @@ enum RadarProduct: String, CaseIterable, Identifiable {
         case .visible: return sat("global_visible_imagery_mosaic")
         }
     }
-    static func available(region: RadarRegion?, station: String?) -> [RadarProduct] {
-        allCases.filter { $0.source(region: region, station: station) != nil }
+    /// Layers offered for a place. Visible-light imagery is only offered in daylight (at night NOAA's feed is just noise).
+    static func available(region: RadarRegion?, station: String?, daylight: Bool = true) -> [RadarProduct] {
+        allCases.filter { $0.source(region: region, station: station) != nil && ($0 != .visible || daylight) }
     }
 }
 
@@ -121,15 +122,19 @@ final class RadarPlayer {
     var position = 0.0
     var playing = true
     var failed = false
+    /// The layer isn't published for this location (not a network error).
+    var notOffered = false
     var index: Int {
         get { Int(position.rounded()) }
         set { position = Double(max(0, min(newValue, max(0, frames.count - 1)))) }
     }
     func load(_ region: RadarRegion) async { await load(region.baseSource) }
     func load(_ source: RadarSource) async {
-        frames = []; failed = false
+        frames = []; failed = false; notOffered = false
         let f = await RadarFrameStore.shared.frames(for: source)
         if Task.isCancelled { return }
+        let missing = await RadarFrameStore.shared.isMissing(source)
+        notOffered = f.isEmpty && missing
         frames = f; failed = f.isEmpty; position = Double(max(0, f.count - 1))
         if f == [""] { frames = f }
     }
