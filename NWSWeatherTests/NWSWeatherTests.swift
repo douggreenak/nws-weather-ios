@@ -338,6 +338,28 @@ final class NWSWeatherTests: XCTestCase {
         XCTAssertLessThan(series[29], 7, "still building after 30 s, not already full")
         XCTAssertGreaterThan(series[119], series[29] + 1.5, "and keeps rising")
     }
+    func testOffscreenAndLateTilesCollectAtTheSameRate() {
+        func avg(_ e: FXEngine, _ id: String) -> Double { e.averagePile(id) ?? -1 }
+        let e = makeEngine(.snow); e.speed = 6
+        var t = sim(e, seconds: 10, from: Date())
+        // scroll tile "b" far off screen and let a brand-new tile "c" appear later
+        e.surfaces["b"] = FXSurface(id: "b", rect: CGRect(x: 20, y: 5000, width: 350, height: 160), radius: 26)
+        t = sim(e, seconds: 40, from: t)
+        e.surfaces["c"] = FXSurface(id: "c", rect: CGRect(x: 20, y: 560, width: 350, height: 160), radius: 26)
+        t = sim(e, seconds: 0.1, from: t)
+        let a = avg(e, "a"), b = avg(e, "b"), c = avg(e, "c")
+        XCTAssertGreaterThan(a, 2)
+        XCTAssertEqual(b, a, accuracy: a * 0.35, "an off-screen tile collects as much as one on screen")
+        XCTAssertEqual(c, a, accuracy: a * 0.4, "a tile first seen later has the same pile")
+    }
+    func testOffscreenTilesGetWetLikeVisibleOnes() {
+        let e = makeEngine(.heavyRain)
+        var t = sim(e, seconds: 3, from: Date())
+        e.surfaces["b"] = FXSurface(id: "b", rect: CGRect(x: 20, y: 5000, width: 350, height: 160), radius: 26)
+        t = sim(e, seconds: 30, from: t)
+        XCTAssertGreaterThan(e.stats.beads, 4)
+        XCTAssertGreaterThan(e.wetness("b") ?? 0, 0.3, "water collects on a tile nobody is looking at")
+    }
     func testThunderFlashes() {
         let e = makeEngine(.thunder); _ = sim(e, seconds: 40, from: Date())
         XCTAssertGreaterThan(e.stats.flashes, 0)

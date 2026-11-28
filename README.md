@@ -42,7 +42,7 @@ All effects are drawn by a custom engine (`NWSWeather/FX`) on two `Canvas` layer
 
 | Condition | What happens |
 |---|---|
-| Snow | Flakes wobble down (small ones drift more) and settle exactly where they land, building a per-column height-map pile that slowly grows from nothing, slumps, smooths and is capped. Piles are drawn inside the card, so they move with it while scrolling. |
+| Snow | Flakes wobble down (small ones drift more) and settle exactly where they land, building a per-column height-map pile that slowly grows from nothing, slumps, smooths and is capped. Piles are drawn inside the card, so they move with it while scrolling. Every tile collects at the same rate whether or not it is on screen (off-screen tiles keep collecting, and a tile first seen later starts with the same amount). |
 | Rain | Drops splash on card tops (the splash is attached to the card), bead on the glass as small lensing drops, grow and merge, then let go and run down in stop-and-go bursts with a wobbling path, swallowing drops on the way and leaving a fading wet streak. Water gathers along the bottom edge into a bulge, necks, pinches off and falls onto the next card. |
 | **Tilt the phone** | The motion sensors give the direction of gravity. Snow slides toward the low side and spills over the corner in chunks, running drops and hanging drops lean and flow sideways, and falling drops and chunks are pulled sideways. |
 | Cold | Below freezing, frost covers every card: a faint, uneven rime near the rim with scattered specks and a few tiny crystals. It melts away when it warms up. Wet snow turns to slush. |

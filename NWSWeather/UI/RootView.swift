@@ -40,6 +40,7 @@ struct RootView: View {
         .onChange(of: model.timelapse, initial: true) { _, v in model.fx.speed = v }
         
         .onChange(of: model.selectedID) { _, id in
+            model.fx.activePrefix = id.uuidString.prefix(8).lowercased()
             model.fx.switchPlace(model.sky(for: model.selectedPlace))
             withAnimation(.snappy) { pageID = id }; Task { await model.load(model.selectedPlace) } }
         .onChange(of: pageID) { _, id in if let id, id != model.selectedID { model.selectedID = id } }
@@ -53,6 +54,7 @@ struct RootView: View {
         .task {
             pageID = model.selectedID
             model.fx.snap()
+            model.fx.activePrefix = model.selectedID.uuidString.prefix(8).lowercased()
             if let t = UserDefaults.standard.string(forKey: "demoTilt").flatMap(Double.init) { model.fx.tilt = t }   // test hook: fixed tilt, no sensor
             else { tilt.start { model.fx.tilt = $0 } }
             Task.detached(priority: .utility) { _ = Cities.search("zz") }   // warm the place index so the first search opens instantly

@@ -31,6 +31,7 @@ private final class Surf {
     var ripples: [Ripple] = []
     var width = 0.0, height = 0.0
     var spillAcc = 0.0, spillX = 0.0
+    var radius = 26.0
 }
 
 /// Frost for one card size, rendered once into a bitmap: fine grain that is densest at the rim and thins toward the middle,
@@ -133,6 +134,7 @@ final class FXEngine {
         landers.removeAll(); drops.removeAll(); chunks.removeAll(); dust.removeAll()
         flash = 0; nextBolt = t + 6
         frostLevel = min(1, tgt.cold * 1.5)
+        states.removeAll(); refSnow = 0; refWet = 0
     }
 
     // Simulation state
@@ -151,6 +153,25 @@ final class FXEngine {
     var tilt = 0.0
     private var tiltS = 0.0
     private var frostLevel = 0.0
+    /// What a typical tile would have collected so far, kept for every tile whether or not it is on screen. A tile that is
+    /// created later (scrolled into view for the first time) starts with this much instead of starting from nothing.
+    private var refSnow = 0.0, refWet = 0.0
+    /// Only tiles of the place being shown accumulate (surface ids start with the place's short id). Empty = all.
+    var activePrefix = ""
+    func wetness(_ id: String) -> Double? { states[id]?.wet }
+    func averagePile(_ id: String) -> Double? { states[id].map { $0.snow.reduce(0, +) / Double(max(1, $0.cols)) } }
+    private var snowCap: Double { 5 + 8 * clamp(cur.snow * 1.3) }
+    private func meltRate() -> Double { (cur.rain * 0.9 + (cur.snow < 0.05 ? 0.12 : 0) + (cur.day > 0.5 && cur.snow < 0.05 ? 0.1 : 0)) * (speed > 1 ? speed * 0.5 : 1) * (1 - cur.cold) }
+    /// Advances the reference with the same rates the per-tile simulation uses.
+    private func updateReference(_ dt: Double) {
+        let rainK = cur.rain * red, snowK = cur.snow * red
+        if snowK > 0.02 { refSnow += snowK * max(1, speed * 0.6) * speed * (cur.rain < 0.3 ? 1 : 0.3) * 0.0613 * dt }
+        let melt = meltRate() * dt
+        if melt > 0, refSnow > 0 { let d = min(refSnow, melt); refSnow -= d; refWet = min(1, refWet + d * 0.08) }
+        refSnow = min(refSnow, snowCap * 0.85)
+        if rainK > 0.02 { refWet = min(1, refWet + 15.3 * pow(rainK, 1.15) * (0.004 + cur.rain * 0.004) * dt) }
+        refWet = max(0, refWet - dt * (cur.rain > 0.05 ? 0.004 : 0.035))
+    }
     /// Shake the phone: knock snow off the tiles. Precipitation keeps collecting afterwards.
     func shake() { shakeRequested = true }
     private var gust: Double { sin(t * 0.7) * 0.5 + sin(t * 1.9 + 1) * 0.3 + sin(t * 4.1) * 0.2 }
@@ -212,6 +233,7 @@ final class FXEngine {
         tiltS += (max(-1, min(1, abs(tilt) < 0.05 ? 0 : tilt)) - tiltS) * min(1, dt * 7)
         e(&cur.wind, tgt.wind); e(&cur.windX, tgt.windX); e(&cur.thunder, tgt.thunder); e(&cur.day, tgt.day); e(&cur.night, tgt.night); e(&cur.cold, tgt.cold)
         guard mode != .off else { return }
+        updateReference(dt)
         frostLevel = min(1, tgt.cold * 1.5)   // frost is simply there whenever it is freezing: no fade-in, no growth
         simulateFront(dt)
     }
@@ -242,6 +264,16 @@ final class FXEngine {
         if let o = old { st.beads = o.beads; st.runners = o.runners; st.streaks = o.streaks; st.sparks = o.sparks; st.ripples = o.ripples}
         let nd = max(2, Int((s.rect.width - s.radius * 2) / 78))
         st.drips = (0..<nd).map { i in Surf.Drip(u: (Double(i) + 0.25 + .random(in: 0...0.5)) / Double(nd), size: .random(in: 0...0.4), rate: .random(in: 0.5...1.5)) }
+        st.radius = Double(s.radius)
+        if old == nil {   // first time this tile exists: it has been snowing/raining on it all along
+            for i in 0..<cols {
+                let x = Double(s.rect.minX) + (Double(i) + 0.5) / Double(cols) * Double(s.rect.width)
+                st.snow[i] = min(snowCap * (0.8 + 0.2 * st.noise[i]) * env(s, x), refSnow * st.noise[i])
+            }
+            st.wet = refWet
+            let nb = Int(refWet * Double(min(22, max(6, Double(s.rect.width * s.rect.height) / 1500))) * 0.6)
+            for _ in 0..<nb { addBead(st, Double(s.rect.width), Double(s.rect.height)) }
+        }
         states[s.id] = st
         return st
     }
@@ -302,6 +334,12 @@ final class FXEngine {
     private func simulateFront(_ dt: Double) {
         let S = visibleSurfaces()
         stats.surfaces = S.count
+        let seen = Set(S.map(\.id))
+        // tiles that are off screen (or not currently on the page) keep collecting snow and water at the same rate
+        let off: [FXSurface] = states.compactMap { id, st in
+            guard !seen.contains(id), st.width >= 60, activePrefix.isEmpty || id.hasPrefix(activePrefix + ".") else { return nil }
+            return FXSurface(id: id, rect: CGRect(x: 0, y: 0, width: st.width, height: st.height), radius: CGFloat(st.radius))
+        }
         let byID = Dictionary(S.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let rainK = cur.rain * red, snowK = cur.snow * red
         var maxPile = 0.0, hanging = 0, runnersN = 0
@@ -310,11 +348,12 @@ final class FXEngine {
         gAcc = (gx, gyAcc)
         var splashing = 0, beadsN = 0
         let maxFrost = frostLevel, frosting = 0
-        for s in S {
+        for s in S + off {
+            let isOff = !seen.contains(s.id)
             let st = state(for: s)
             let w = Double(s.rect.width), h = Double(s.rect.height)
             if shakeRequested {
-                shedSnow(s, st, fraction: 1, vy: 0, all: true)
+                if isOff { for i in 0..<st.cols { st.snow[i] = 0 } } else { shedSnow(s, st, fraction: 1, vy: 0, all: true) }
                 st.wet = 0; st.beads.removeAll(); st.runners.removeAll(); st.streaks.removeAll(); for k in st.drips.indices { st.drips[k].size = 0 }
             }
 
@@ -323,6 +362,11 @@ final class FXEngine {
                 var n = w / 100 * 9 * pow(rainK, 1.15) * dt
                 n = n.rounded(.down) + (Double.random(in: 0...1) < n.truncatingRemainder(dividingBy: 1) ? 1 : 0)
                 for _ in 0..<Int(n) {
+                    if isOff {   // no one is looking: the drop just lands
+                        st.wet = min(1, st.wet + 0.004 + cur.rain * 0.004)
+                        if Double.random(in: 0...1) < 0.5, st.beads.count < Int(min(22, max(6, w * h / 1500))) { addBead(st, w, h) }
+                        continue
+                    }
                     let x = Double.random(in: (s.rect.minX + s.radius * 0.6)...(s.rect.maxX - s.radius * 0.6))
                     landers.append(Lander(x: x - slant * 0.12, y: edgeY(s, x) - .random(in: 30...110), v: .random(in: 760...980), rain: true, r: 0, p: 0, id: s.id, tx: x))
                 }
@@ -333,11 +377,15 @@ final class FXEngine {
                 for _ in 0..<Int(n) {
                     let x = Double.random(in: (s.rect.minX + s.radius * 0.7)...(s.rect.maxX - s.radius * 0.7))
                     let fr = Double.random(in: 1.2...2.8)
+                    if isOff {
+                        if cur.rain < 0.3 || Double.random(in: 0...1) < 0.3 { addSnow(s, st, x: x, amount: (fr * 0.5 + 0.2) * 0.09) }
+                        continue
+                    }
                     landers.append(Lander(x: x - slant * 0.15, y: edgeY(s, x) - .random(in: 20...64), v: 36 + fr * 21 + .random(in: 0...14), rain: false, r: fr, p: .random(in: 0...6.3), id: s.id, tx: x))
                 }
             }
             // melt: rain, and a slow thaw once snowfall stops
-            let melt = (cur.rain * 0.9 + (cur.snow < 0.05 ? 0.12 : 0) + (cur.day > 0.5 && cur.snow < 0.05 ? 0.1 : 0)) * dt * (speed > 1 ? speed * 0.5 : 1) * (1 - cur.cold)
+            let melt = meltRate() * dt
             if melt > 0 {
                 var melted = 0.0
                 for i in 0..<st.cols where st.snow[i] > 0 { let d = min(st.snow[i], melt * (0.6 + st.noise[i] * 0.4)); st.snow[i] -= d; melted += d }
@@ -359,6 +407,7 @@ final class FXEngine {
                     let cap = maxH * 0.9 * env(s, x)
                     if st.snow[i] > cap { st.spillAcc += st.snow[i] - cap; st.spillX = x; st.snow[i] = cap }
                 }
+                if st.spillAcc > 2.4, isOff { st.spillAcc = 0 }
                 if st.spillAcc > 2.4, chunks.count < 240 {
                     chunks.append(Chunk(x: dir > 0 ? Double(s.rect.maxX) - 3 : Double(s.rect.minX) + 3, y: Double(s.rect.minY) + Double(s.radius) * 0.75, vx: Double(dir) * .random(in: 25...80), vy: .random(in: -15...40), r: min(5.5, 1.4 + st.spillAcc * 0.6), l: 0, ice: false, from: s.id))
                     st.spillAcc = 0
@@ -460,7 +509,7 @@ final class FXEngine {
                     st.drips[k].size += dt * (st.wet * st.drips[k].rate * 0.25 + (atLow ? abs(tiltS) * 0.12 : 0))
                     if st.drips[k].size >= 1 {
                         let g = Self.dripShape(1)
-                        drops.append(Drop(x: Double(s.rect.minX + s.radius) + st.drips[k].u * (w - Double(s.radius) * 2) + tiltS * 2, y: bottom + g.length - g.r, vx: tiltS * 25, v: 18, r: g.r * 0.92, from: s.id))
+                        if !isOff { drops.append(Drop(x: Double(s.rect.minX + s.radius) + st.drips[k].u * (w - Double(s.radius) * 2) + tiltS * 2, y: bottom + g.length - g.r, vx: tiltS * 25, v: 18, r: g.r * 0.92, from: s.id)) }
                         st.drips[k].size = .random(in: 0.06...0.16)
                         st.wet = max(0, st.wet - 0.012)
                     }
@@ -543,6 +592,7 @@ final class FXEngine {
         }
         i = 0
         while i < dust.count { dust[i].l -= dt; if dust[i].l <= 0 { dust.remove(at: i); continue }; dust[i].vy += 140 * dt; dust[i].vx *= pow(0.3, dt); dust[i].x += dust[i].vx * dt; dust[i].y += dust[i].vy * dt; i += 1 }
+        if shakeRequested { refSnow = 0; refWet = 0 }
         shakeRequested = false
         // lightning scheduling
         if cur.thunder > 0.3, red == 1 {
