@@ -94,31 +94,31 @@ struct LocationPage: View {
                     }
                 }
             }
-            HourlyCard(snap: snap, units: units, pid: pid).id("hourly")
+            HourlyCard(snap: snap, units: units, pid: pid).id("hourly").zIndex(20)
             if wide {
                 HStack(alignment: .top, spacing: 14) {
                     DailyCard(snap: snap, units: units, pid: pid).frame(maxWidth: .infinity).id("daily")
                     VStack(spacing: 14) { RadarCard(snap: snap, pid: pid).id("radar"); ChartCard(snap: snap, units: units, pid: pid) }.frame(maxWidth: .infinity)
                 }
             } else {
-                DailyCard(snap: snap, units: units, pid: pid).id("daily")
-                RadarCard(snap: snap, pid: pid).id("radar")
-                ChartCard(snap: snap, units: units, pid: pid)
+                DailyCard(snap: snap, units: units, pid: pid).id("daily").zIndex(19)
+                RadarCard(snap: snap, pid: pid).id("radar").zIndex(18)
+                ChartCard(snap: snap, units: units, pid: pid).zIndex(17)
             }
             let cols = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)] + (wide ? [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)] : [])
             LazyVGrid(columns: cols, spacing: 14) {
-                FeelsLikeTile(snap: snap, units: units, pid: pid)
-                WindTile(snap: snap, units: units, pid: pid)
-                HumidityTile(snap: snap, units: units, pid: pid)
-                PressureTile(snap: snap, units: units, pid: pid)
-                VisibilityTile(snap: snap, units: units, pid: pid)
-                PrecipTile(snap: snap, units: units, pid: pid)
-                CloudTile(snap: snap, pid: pid)
-                SunTile(snap: snap, pid: pid)
-                MoonTile(snap: snap, pid: pid)
-                StationTile(snap: snap, pid: pid)
-            }.id("tiles")
-            ForecastTextCard(snap: snap, pid: pid, onDiscussion: openDiscussion).id("text")
+                FeelsLikeTile(snap: snap, units: units, pid: pid).zIndex(30)
+                WindTile(snap: snap, units: units, pid: pid).zIndex(29)
+                HumidityTile(snap: snap, units: units, pid: pid).zIndex(28)
+                PressureTile(snap: snap, units: units, pid: pid).zIndex(27)
+                VisibilityTile(snap: snap, units: units, pid: pid).zIndex(26)
+                PrecipTile(snap: snap, units: units, pid: pid).zIndex(25)
+                CloudTile(snap: snap, pid: pid).zIndex(24)
+                SunTile(snap: snap, pid: pid).zIndex(23)
+                MoonTile(snap: snap, pid: pid).zIndex(22)
+                StationTile(snap: snap, pid: pid).zIndex(21)
+            }.id("tiles").zIndex(16)
+            ForecastTextCard(snap: snap, pid: pid, onDiscussion: openDiscussion).id("text").zIndex(15)
             VStack(spacing: 4) {
                 Text("Data: National Weather Service").font(.system(size: 12, weight: .semibold))
                 Text("Forecast updated \(snap.updated.map { Fmt.stamp($0, snap.timeZone) } ?? "—") · \(snap.office ?? "NWS")").font(.system(size: 12))

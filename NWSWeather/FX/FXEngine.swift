@@ -21,6 +21,7 @@ private final class Surf {
     var runners: [Runner] = []
     var width = 0.0
     var prevY: Double?
+    var ox = 0.0, oy = 0.0, hasOrigin = false
     struct Icicle { var u: Double; var len: Double; var target: Double; var w: Double; var lean: Double }
     var icicles: [Icicle] = []
 }
@@ -230,6 +231,11 @@ final class FXEngine {
             let st = state(for: s)
             // snow slides off when the tile is moving (scrolling) and everything lets go on a shake
             let dy = st.prevY.map { Double(s.rect.minY) - $0 } ?? 0; st.prevY = Double(s.rect.minY)
+            if st.hasOrigin {   // keep running beads attached to the tile as it moves
+                let ddx = Double(s.rect.minX) - st.ox, ddy = Double(s.rect.minY) - st.oy
+                if ddx != 0 || ddy != 0 { for k in st.runners.indices { st.runners[k].x += ddx; st.runners[k].y += ddy; st.runners[k].trail = st.runners[k].trail.map { CGPoint(x: $0.x + ddx, y: $0.y + ddy) } } }
+            }
+            st.ox = Double(s.rect.minX); st.oy = Double(s.rect.minY); st.hasOrigin = true
             let sv = dt > 0 ? abs(dy) / dt : 0
             let shed = shakeRequested ? 1.0 : 0.0; _ = sv
             if shed > 0.01 { shedSnow(s, st, fraction: shed, vy: dt > 0 ? dy / dt * 0.15 : 0, all: shakeRequested) }
@@ -551,6 +557,54 @@ final class FXEngine {
     }
 
     // MARK: Front layer drawing
+
+    /// Draws everything attached to one card (snow pile, running beads, hanging drips, icicles) in the card's own local
+    /// space. It is called from a canvas that is part of the scrolling content, so it moves with the card exactly.
+    func drawTile(_ ctx: inout GraphicsContext, id: String, pad: CGFloat, size: CGSize) {
+        guard mode != .off, let st = states[id], let base = surfaces[id] else { return }
+        let s = FXSurface(id: id, rect: CGRect(x: pad, y: pad, width: base.rect.width, height: base.rect.height), radius: base.radius, pinned: base.pinned)
+        var any = false; for i in stride(from: 0, to: st.cols, by: 2) where st.snow[i] > 0.15 { any = true; break }
+        if any { drawPile(&ctx, s, st) }
+        let ox = Double(pad) - st.ox, oy = Double(pad) - st.oy
+        for q in st.runners {
+            if q.trail.count > 1 {
+                var tp = Path(); tp.addLines(q.trail.map { CGPoint(x: $0.x + ox, y: $0.y + oy) })
+                ctx.stroke(tp, with: .color(.white.opacity(0.16)), style: StrokeStyle(lineWidth: max(0.8, q.r * 0.55), lineCap: .round, lineJoin: .round))
+            }
+            bead(&ctx, q.x + ox, q.y + oy, q.r)
+        }
+        let bottom = Double(s.rect.maxY)
+        // hanging drips
+        for d in st.drips where d.size >= 0.08 {
+            let x = Double(s.rect.minX + s.radius) + d.u * Double(s.rect.width - s.radius * 2), r = 1.2 + d.size * 2.6 * (1 - max(0, d.size - 0.7) * 0.5), cy = bottom + r * 0.5 + d.size * 3 + max(0, d.size - 0.55) * r * 3.2
+            var p = Path()
+            p.move(to: CGPoint(x: x - r * 0.55, y: bottom - 0.5))
+            p.addQuadCurve(to: CGPoint(x: x - r, y: cy), control: CGPoint(x: x - r * 0.3, y: bottom + r * 0.5))
+            p.addArc(center: CGPoint(x: x, y: cy), radius: r, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: true)
+            p.addQuadCurve(to: CGPoint(x: x + r * 0.55, y: bottom - 0.5), control: CGPoint(x: x + r * 0.3, y: bottom + r * 0.5))
+            p.closeSubpath()
+            ctx.fill(p, with: .linearGradient(Gradient(colors: [Color(red: 0.82, green: 0.91, blue: 1).opacity(0.55), Color(red: 0.92, green: 0.96, blue: 1).opacity(0.28), Color(red: 0.7, green: 0.82, blue: 0.98).opacity(0.5)]), startPoint: CGPoint(x: x - r, y: cy), endPoint: CGPoint(x: x + r, y: cy)))
+            ctx.stroke(p, with: .color(.white.opacity(0.7)), lineWidth: 0.8)
+            let hr = max(0.6, r * 0.22)
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.35 - hr, y: cy - r * 0.3 - hr, width: hr * 2, height: hr * 2)), with: .color(.white.opacity(0.9)))
+        }
+
+        for ic in st.icicles where ic.len > 1.2 {
+            let x = Double(s.rect.minX + s.radius) + ic.u * Double(s.rect.width - s.radius * 2), len = ic.len, w = ic.w * min(1, len / 7 + 0.35)
+            let tipX = x + len * ic.lean
+            var p = Path()
+            p.move(to: CGPoint(x: x - w / 2, y: bottom - 0.5))
+            p.addQuadCurve(to: CGPoint(x: tipX, y: bottom + len), control: CGPoint(x: x - w * 0.3 + len * ic.lean * 0.3, y: bottom + len * 0.55))
+            p.addQuadCurve(to: CGPoint(x: x + w / 2, y: bottom - 0.5), control: CGPoint(x: x + w * 0.3 + len * ic.lean * 0.3, y: bottom + len * 0.55))
+            p.closeSubpath()
+            ctx.fill(p, with: .linearGradient(Gradient(colors: [Color.white.opacity(0.8), Color(red: 0.8, green: 0.92, blue: 1).opacity(0.5), Color(red: 0.7, green: 0.86, blue: 1).opacity(0.25)]),
+                                              startPoint: CGPoint(x: x, y: bottom), endPoint: CGPoint(x: tipX, y: bottom + len)))
+            ctx.stroke(p, with: .color(.white.opacity(0.5)), lineWidth: 0.6)
+            var hl = Path(); hl.move(to: CGPoint(x: x - w * 0.12, y: bottom + 1)); hl.addLine(to: CGPoint(x: x - w * 0.05 + len * ic.lean * 0.6, y: bottom + len * 0.72))
+            ctx.stroke(hl, with: .color(.white.opacity(0.85)), style: StrokeStyle(lineWidth: 0.8, lineCap: .round))
+        }
+    }
+
     func drawFront(_ ctx: inout GraphicsContext, size: CGSize, date: Date) {
         step(date, size: size)
         guard mode != .off else { return }
@@ -572,54 +626,6 @@ final class FXEngine {
         }
         _ = rainP; _ = snowP; rainP = Path(); snowP = Path()
 
-        for s in S {
-            guard let st = states[s.id] else { continue }
-            // snow pile
-            var any = false; for i in stride(from: 0, to: st.cols, by: 2) where st.snow[i] > 0.15 { any = true; break }
-            if any { drawPile(&ctx, s, st) }
-            // runners
-            for q in st.runners {
-                if q.trail.count > 1 {
-                    var tp = Path(); tp.addLines(q.trail)
-                    ctx.stroke(tp, with: .color(.white.opacity(0.16)), style: StrokeStyle(lineWidth: max(0.8, q.r * 0.55), lineCap: .round, lineJoin: .round))
-                }
-                bead(&ctx, q.x, q.y, q.r)
-            }
-            let bottom = Double(s.rect.maxY)
-            // hanging drips
-            for d in st.drips where d.size >= 0.08 {
-                let x = Double(s.rect.minX + s.radius) + d.u * Double(s.rect.width - s.radius * 2), r = 1.2 + d.size * 2.6 * (1 - max(0, d.size - 0.7) * 0.5), cy = bottom + r * 0.5 + d.size * 3 + max(0, d.size - 0.55) * r * 3.2
-                var p = Path()
-                p.move(to: CGPoint(x: x - r * 0.55, y: bottom - 0.5))
-                p.addQuadCurve(to: CGPoint(x: x - r, y: cy), control: CGPoint(x: x - r * 0.3, y: bottom + r * 0.5))
-                p.addArc(center: CGPoint(x: x, y: cy), radius: r, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: true)
-                p.addQuadCurve(to: CGPoint(x: x + r * 0.55, y: bottom - 0.5), control: CGPoint(x: x + r * 0.3, y: bottom + r * 0.5))
-                p.closeSubpath()
-                ctx.fill(p, with: .linearGradient(Gradient(colors: [Color(red: 0.82, green: 0.91, blue: 1).opacity(0.55), Color(red: 0.92, green: 0.96, blue: 1).opacity(0.28), Color(red: 0.7, green: 0.82, blue: 0.98).opacity(0.5)]), startPoint: CGPoint(x: x - r, y: cy), endPoint: CGPoint(x: x + r, y: cy)))
-                ctx.stroke(p, with: .color(.white.opacity(0.7)), lineWidth: 0.8)
-                let hr = max(0.6, r * 0.22)
-                ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.35 - hr, y: cy - r * 0.3 - hr, width: hr * 2, height: hr * 2)), with: .color(.white.opacity(0.9)))
-            }
-        }
-        // icicles (drawn after every pile so the tile below never covers them)
-        for s in S {
-            guard let st = states[s.id] else { continue }
-            let bottom = Double(s.rect.maxY)
-            for ic in st.icicles where ic.len > 1.2 {
-                let x = Double(s.rect.minX + s.radius) + ic.u * Double(s.rect.width - s.radius * 2), len = ic.len, w = ic.w * min(1, len / 7 + 0.35)
-                let tipX = x + len * ic.lean
-                var p = Path()
-                p.move(to: CGPoint(x: x - w / 2, y: bottom - 0.5))
-                p.addQuadCurve(to: CGPoint(x: tipX, y: bottom + len), control: CGPoint(x: x - w * 0.3 + len * ic.lean * 0.3, y: bottom + len * 0.55))
-                p.addQuadCurve(to: CGPoint(x: x + w / 2, y: bottom - 0.5), control: CGPoint(x: x + w * 0.3 + len * ic.lean * 0.3, y: bottom + len * 0.55))
-                p.closeSubpath()
-                ctx.fill(p, with: .linearGradient(Gradient(colors: [Color.white.opacity(0.8), Color(red: 0.8, green: 0.92, blue: 1).opacity(0.5), Color(red: 0.7, green: 0.86, blue: 1).opacity(0.25)]),
-                                                  startPoint: CGPoint(x: x, y: bottom), endPoint: CGPoint(x: tipX, y: bottom + len)))
-                ctx.stroke(p, with: .color(.white.opacity(0.5)), lineWidth: 0.6)
-                var hl = Path(); hl.move(to: CGPoint(x: x - w * 0.12, y: bottom + 1)); hl.addLine(to: CGPoint(x: x - w * 0.05 + len * ic.lean * 0.6, y: bottom + len * 0.72))
-                ctx.stroke(hl, with: .color(.white.opacity(0.85)), style: StrokeStyle(lineWidth: 0.8, lineCap: .round))
-            }
-        }
         for c in chunks {
             let a = clamp(1 - c.l / 3)
             if c.ice {

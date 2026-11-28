@@ -31,6 +31,7 @@ struct RootView: View {
         }
         .environment(\.glassDark, min(0.34, 0.08 + max(0, palette.luminance - 0.33) * 0.9))
         .preferredColorScheme(.dark)
+        .environment(\.fxEngine, model.fx)
         .onChange(of: sheet == nil) { _, closed in model.fx.suspended = !closed }
         .onPreferenceChange(FXSurfaceKey.self) { list in model.fx.surfaces = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b }) }
         .onChange(of: sky, initial: true) { _, s in model.fx.apply(s) }

@@ -52,6 +52,29 @@ enum SkyTheme {
 private struct GlassDarkKey: EnvironmentKey { static let defaultValue = 0.12 }
 extension EnvironmentValues { var glassDark: Double { get { self[GlassDarkKey.self] } set { self[GlassDarkKey.self] = newValue } } }
 
+private struct FXEngineKey: EnvironmentKey { static let defaultValue: FXEngine? = nil }
+extension EnvironmentValues { var fxEngine: FXEngine? { get { self[FXEngineKey.self] } set { self[FXEngineKey.self] = newValue } } }
+
+/// Draws the snow, beads, drips and icicles that belong to one card. It lives inside the card's own view tree, so it
+/// scrolls with the card in the same render pass (a separate full-screen layer always trails the scroll by a frame).
+struct FXTileOverlay: View {
+    let id: String
+    @Environment(\.fxEngine) private var engine
+    static let pad: CGFloat = 44
+    var body: some View {
+        if let engine {
+            TimelineView(FXSchedule(engine: engine)) { tl in
+                Canvas(rendersAsynchronously: false) { ctx, size in
+                    _ = tl.date
+                    var c = ctx
+                    engine.drawTile(&c, id: id, pad: Self.pad, size: size)
+                }
+            }
+            .padding(-Self.pad).allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
 struct FXSurfaceKey: PreferenceKey {
     static var defaultValue: [FXSurface] = []
     static func reduce(value: inout [FXSurface], nextValue: () -> [FXSurface]) { value += nextValue() }
@@ -60,7 +83,8 @@ struct FXSurfaceKey: PreferenceKey {
 extension View {
     /// Registers this view's frame with the effects engine so snow can settle on it and rain can drip off it.
     func fxSurface(_ id: String, radius: CGFloat = 26, pinned: Bool = false, enabled: Bool = true) -> some View {
-        background(GeometryReader { g in
+        overlay { if enabled { FXTileOverlay(id: id) } }
+        .background(GeometryReader { g in
             Color.clear.preference(key: FXSurfaceKey.self, value: enabled ? [FXSurface(id: id, rect: g.frame(in: .global), radius: radius, pinned: pinned)] : [])
         })
     }
