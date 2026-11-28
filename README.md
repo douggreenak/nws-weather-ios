@@ -46,7 +46,7 @@ All effects are drawn by a custom engine (`NWSWeather/FX`) on two `Canvas` layer
 | Rain | Drops splash on card tops (the splash is attached to the card), bead on the glass as small lensing drops, grow and merge, then let go and run down in stop-and-go bursts with a wobbling path, swallowing drops on the way and leaving a fading wet streak. Water gathers along the bottom edge into a bulge, necks, pinches off and falls onto the next card. |
 | **Tilt the phone** | The motion sensors give the direction of gravity. Snow slides toward the low side and spills over the corner in chunks, running drops and hanging drops lean and flow sideways, and falling drops and chunks are pulled sideways. |
 | Cold | Below freezing, frost covers every card: a faint, uneven rime near the rim with scattered specks and a few tiny crystals. It melts away when it warms up. Wet snow turns to slush. |
-| **Shake the phone** | Clears snow and water from every card, with falling chunks. Precipitation keeps collecting afterwards. |
+| **Shake the phone** | Clears snow and water from every card. The pile lets go in slabs with ragged edges; each slab is thrown off as lumpy, tumbling clumps that crumble into smaller pieces, shed a trail of powder and burst into a puff where they land. Precipitation keeps collecting afterwards. |
 | Other | Lightning flashes, fog, haze, wind-slanted precipitation with gusts, and adaptive frame rate (lower in calm weather, paused behind sheets, reduced in Low Power Mode). |
 
 ## Widgets and Shortcuts

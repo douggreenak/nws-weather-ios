@@ -360,6 +360,18 @@ final class NWSWeatherTests: XCTestCase {
         XCTAssertGreaterThan(e.stats.beads, 4)
         XCTAssertGreaterThan(e.wetness("b") ?? 0, 0.3, "water collects on a tile nobody is looking at")
     }
+    func testSnowComesOffInClumpsThatCrumble() {
+        let e = makeEngine(.snow); e.speed = 20
+        var t = sim(e, seconds: 25, from: Date())
+        e.shake(); t = sim(e, seconds: 0.05, from: t)
+        let first = e.stats.falling
+        XCTAssertGreaterThan(first, 1, "a slab breaks away in a few clumps")
+        var most = first
+        for _ in 0..<30 { t = sim(e, seconds: 0.03, from: t); most = max(most, e.stats.falling) }
+        XCTAssertGreaterThan(most, first, "clumps split into smaller ones as they fall")
+        t = sim(e, seconds: 4, from: t)
+        XCTAssertEqual(e.stats.falling, 0, "everything lands or leaves the screen")
+    }
     func testThunderFlashes() {
         let e = makeEngine(.thunder); _ = sim(e, seconds: 40, from: Date())
         XCTAssertGreaterThan(e.stats.flashes, 0)

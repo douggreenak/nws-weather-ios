@@ -144,7 +144,7 @@ final class FXEngine {
     private var states: [String: Surf] = [:]
     private struct Lander { var x: Double; var y: Double; var v: Double; var rain: Bool; var r: Double; var p: Double; var id: String; var tx: Double }
     private var landers: [Lander] = []
-    private struct Chunk { var x: Double; var y: Double; var vx: Double; var vy: Double; var r: Double; var l: Double; var ice: Bool; var from: String }
+    private struct Chunk { var x: Double; var y: Double; var vx: Double; var vy: Double; var r: Double; var l: Double; var ice: Bool; var from: String; var rot = 0.0; var spin = 0.0; var seed = 0.0 }
     private var chunks: [Chunk] = []
     private struct Dust { var x: Double; var y: Double; var vx: Double; var vy: Double; var r: Double; var l: Double; var L: Double }
     private var dust: [Dust] = []
@@ -308,25 +308,40 @@ final class FXEngine {
     }
 
     // MARK: Shedding (scroll / shake)
+    private func throwChunk(x: Double, y: Double, vx: Double, vy: Double, r: Double, from: String) {
+        guard chunks.count < 240 else { return }
+        chunks.append(Chunk(x: x, y: y, vx: vx, vy: vy, r: r, l: 0, ice: false, from: from, rot: .random(in: 0...6.3), spin: .random(in: -5...5), seed: .random(in: 0...100)))
+    }
+    /// Snow lets go in slabs: a run of neighbouring columns breaks away together (ragged at the break line) and the clump
+    /// is thrown off, rather than the whole pile thinning evenly.
     private func shedSnow(_ s: FXSurface, _ st: Surf, fraction f: Double, vy: Double, all: Bool) {
-        var acc = 0.0, accX = 0.0
-        for i in 0..<st.cols {
-            let h = st.snow[i]; if h <= 0.05 { continue }
-            let take = h * f * (all ? 1 : (0.6 + st.noise[i] * 0.4))
-            st.snow[i] = h - take
-            let x = Double(s.rect.minX) + (Double(i) + 0.5) / Double(st.cols) * Double(s.rect.width)
-            acc += take; accX += take * x
-            if acc > 2.2, chunks.count < 240 {
-                let cx = accX / acc
-                chunks.append(Chunk(x: cx + .random(in: -4...4), y: edgeY(s, cx) - h * 0.5, vx: .random(in: -40...40) + slant * 0.1, vy: vy + .random(in: -40...25), r: min(5.5, 1.5 + acc * 0.7), l: 0, ice: false, from: s.id))
-                acc = 0; accX = 0
+        var i = 0
+        while i < st.cols {
+            let end = min(st.cols, i + Int.random(in: 10...26))
+            var vol = 0.0, accX = 0.0
+            for j in i..<end {
+                let h = st.snow[j]; if h <= 0.05 { continue }
+                let ragged = (j == i || j == end - 1) ? (all ? Double.random(in: 0.85...1) : Double.random(in: 0.3...0.8)) : 1
+                let take = h * (all ? 1 : f) * ragged
+                st.snow[j] = h - take
+                vol += take; accX += take * (Double(s.rect.minX) + (Double(j) + 0.5) / Double(st.cols) * Double(s.rect.width))
             }
+            if vol > 1.2 {
+                let cx = accX / vol, base = min(7.5, 1.6 + vol.squareRoot() * 0.3)
+                for k in 0..<(1 + Int(min(3, vol / 25))) {   // the slab breaks into a big clump and some smaller ones
+                    throwChunk(x: cx + .random(in: -10...10), y: edgeY(s, cx) - 3, vx: .random(in: -60...60) + slant * 0.1, vy: vy - .random(in: 20...(k == 0 ? 120 : 170)),
+                               r: k == 0 ? base : base * .random(in: 0.35...0.6), from: s.id)
+                }
+            }
+            i = end
         }
     }
+    /// Powder thrown up where a clump lands.
     private func puff(_ x: Double, _ y: Double, _ r: Double, ice: Bool) {
         guard dust.count < 400 else { return }
-        for _ in 0..<(ice ? 3 : 4 + Int(r)) {
-            dust.append(Dust(x: x + .random(in: -4...4), y: y - .random(in: 0...3), vx: .random(in: -55...55), vy: -.random(in: 20...85), r: .random(in: 0.8...2.2) * (ice ? 0.7 : 1), l: .random(in: 0.35...0.8), L: 0.8))
+        for _ in 0..<(6 + Int(r * 2.5)) {
+            let sp = 25 + r * 9
+            dust.append(Dust(x: x + .random(in: -r...r), y: y - .random(in: 0...3), vx: .random(in: -sp...sp), vy: -.random(in: 15...(60 + r * 12)), r: .random(in: 0.7...2.0), l: .random(in: 0.4...1.0), L: 1.0))
         }
     }
 
@@ -409,7 +424,7 @@ final class FXEngine {
                 }
                 if st.spillAcc > 2.4, isOff { st.spillAcc = 0 }
                 if st.spillAcc > 2.4, chunks.count < 240 {
-                    chunks.append(Chunk(x: dir > 0 ? Double(s.rect.maxX) - 3 : Double(s.rect.minX) + 3, y: Double(s.rect.minY) + Double(s.radius) * 0.75, vx: Double(dir) * .random(in: 25...80), vy: .random(in: -15...40), r: min(5.5, 1.4 + st.spillAcc * 0.6), l: 0, ice: false, from: s.id))
+                    throwChunk(x: dir > 0 ? Double(s.rect.maxX) - 3 : Double(s.rect.minX) + 3, y: Double(s.rect.minY) + Double(s.radius) * 0.75, vx: Double(dir) * .random(in: 25...80), vy: .random(in: -15...40), r: min(6, 1.4 + st.spillAcc * 0.6), from: s.id)
                     st.spillAcc = 0
                 }
             } else { st.spillAcc = 0 }
@@ -575,7 +590,8 @@ final class FXEngine {
         i = 0
         while i < chunks.count {
             var c = chunks[i]; let py = c.y
-            c.vy += gAcc.y * 0.8 * dt; c.vx += gAcc.x * 0.8 * dt; c.vx *= pow(0.45, dt); c.x += c.vx * dt; c.y += c.vy * dt; c.l += dt
+            c.vy += gAcc.y * 0.8 * dt; c.vx += gAcc.x * 0.8 * dt; c.vx *= pow(0.5, dt); c.vy *= pow(0.2, dt)   // air drag: it settles to a terminal speed
+            c.x += c.vx * dt; c.y += c.vy * dt; c.l += dt; c.rot += c.spin * dt
             var hit: FXSurface?
             for s in S where s.id != c.from {
                 let ty = edgeY(s, c.x)
@@ -587,11 +603,20 @@ final class FXEngine {
                 chunks.remove(at: i); continue
             }
             if c.y > Double(size.height) + 30 || c.l > 3 { chunks.remove(at: i); continue }
-            if !c.ice, dust.count < 400, Double.random(in: 0...1) < dt * 8 { dust.append(Dust(x: c.x, y: c.y, vx: .random(in: -25...25), vy: .random(in: -10...30), r: .random(in: 0.8...1.8), l: .random(in: 0.3...0.6), L: 0.6)) }
+            // a loose clump crumbles as it falls: it splits in two and sheds powder
+            if c.r > 2.6, c.l > 0.25, chunks.count < 230, Double.random(in: 0...1) < dt * (0.9 + c.r * 0.15) {
+                let n = Chunk(x: c.x + .random(in: -2...2), y: c.y, vx: c.vx + .random(in: 25...70) * (Bool.random() ? 1 : -1), vy: c.vy * 0.9, r: c.r * 0.55, l: c.l, ice: false, from: c.from, rot: .random(in: 0...6.3), spin: .random(in: -6...6), seed: .random(in: 0...100))
+                c.r *= 0.75; c.vx -= (n.vx - c.vx) * 0.4
+                chunks.append(n)
+                for _ in 0..<4 where dust.count < 400 { dust.append(Dust(x: c.x + .random(in: -c.r...c.r), y: c.y + .random(in: -c.r...c.r), vx: .random(in: -35...35), vy: .random(in: -20...25), r: .random(in: 0.6...1.6), l: .random(in: 0.4...0.9), L: 0.9)) }
+            }
+            if !c.ice, dust.count < 400, Double.random(in: 0...1) < dt * (10 + c.r * 4) {
+                dust.append(Dust(x: c.x + .random(in: -c.r...c.r), y: c.y + .random(in: -c.r * 0.5...c.r), vx: .random(in: -18...18) + c.vx * 0.1, vy: .random(in: -10...25), r: .random(in: 0.5...1.5), l: .random(in: 0.45...1.1), L: 1.1))
+            }
             chunks[i] = c; i += 1
         }
         i = 0
-        while i < dust.count { dust[i].l -= dt; if dust[i].l <= 0 { dust.remove(at: i); continue }; dust[i].vy += 140 * dt; dust[i].vx *= pow(0.3, dt); dust[i].x += dust[i].vx * dt; dust[i].y += dust[i].vy * dt; i += 1 }
+        while i < dust.count { dust[i].l -= dt; if dust[i].l <= 0 { dust.remove(at: i); continue }; dust[i].vy += 90 * dt; dust[i].vx *= pow(0.3, dt); dust[i].x += dust[i].vx * dt; dust[i].y += dust[i].vy * dt; i += 1 }
         if shakeRequested { refSnow = 0; refWet = 0 }
         shakeRequested = false
         // lightning scheduling
@@ -673,10 +698,17 @@ final class FXEngine {
                 var l = ctx; l.translateBy(x: c.x, y: c.y); l.rotate(by: .radians(ang))
                 l.fill(q, with: .color(Color(red: 0.88, green: 0.96, blue: 1).opacity(0.85 * a)))
             } else {
-                let w = Color.white.opacity(0.95 * a)
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - c.r, y: c.y - c.r * 0.8, width: c.r * 2, height: c.r * 1.6)), with: .color(w))
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - c.r * 1.2, y: c.y - c.r * 0.2, width: c.r * 1.1, height: c.r)), with: .color(w))
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x + c.r * 0.2, y: c.y - c.r * 0.9, width: c.r * 1.1, height: c.r)), with: .color(w))
+                // an irregular lump: a handful of overlapping blobs, tumbling, with a bluish shaded underside
+                func fr(_ v: Double) -> Double { abs(sin(v) * 43758.5453).truncatingRemainder(dividingBy: 1) }
+                var body = Path(), shade = Path()
+                for k in 0..<5 {
+                    let ang = c.seed * 1.7 + Double(k) * 1.26, d = c.r * (0.2 + 0.32 * fr(c.seed * 12.9 + Double(k) * 4.1)), rr = c.r * (0.46 + 0.3 * fr(c.seed * 7.3 + Double(k) * 2.7))
+                    let rect = CGRect(x: cos(ang) * d - rr, y: sin(ang) * d - rr * 0.85, width: rr * 2, height: rr * 1.7)
+                    body.addEllipse(in: rect); shade.addEllipse(in: rect.offsetBy(dx: 0, dy: c.r * 0.2))
+                }
+                var l = ctx; l.translateBy(x: c.x, y: c.y); l.rotate(by: .radians(c.rot))
+                l.fill(shade, with: .color(Color(red: 0.6, green: 0.7, blue: 0.87).opacity(0.55 * a)))
+                l.fill(body, with: .color(.white.opacity(0.96 * a)))
             }
         }
         for d in dust {
