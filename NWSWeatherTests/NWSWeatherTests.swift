@@ -426,6 +426,22 @@ final class NWSWeatherTests: XCTestCase {
         XCTAssertEqual(Aviation.airmetCodes(lat: 34.0, lon: -118.2), ["WA6"])   // Los Angeles
         XCTAssertEqual(Aviation.airmetCodes(lat: 42.4, lon: -71.1), ["WA1"])    // Boston
     }
+    func testRadarProductsAndFrames() {
+        let ak = RadarProduct.available(region: .alaska, station: "PABC")
+        XCTAssertEqual(ak.count, RadarProduct.allCases.count)
+        let sat = RadarProduct.available(region: nil, station: nil)
+        XCTAssertEqual(Set(sat), Set(RadarProduct.allCases.filter(\.isSatellite)), "off the radar mosaics only satellite remains")
+        let s = RadarProduct.siteVelocity.source(region: .conus, station: "KABR")!
+        XCTAssertEqual(s.layer, "kabr_sr_bvel"); XCTAssertTrue(s.endpoint.hasSuffix("/kabr/kabr_sr_bvel/ows"))
+        XCTAssertEqual(RadarProduct.baseReflectivity.source(region: .conus, station: nil)!.layer, "conus_bref_qcd")
+        XCTAssertEqual(RadarProduct.infrared.source(region: nil, station: nil)!.layer, "global_longwave_imagery_mosaic")
+        XCTAssertNil(RadarProduct.siteReflectivity.source(region: .conus, station: nil))
+        let times = (0..<30).map { "t\($0)" }
+        XCTAssertEqual(RadarFrameStore.thin(times, count: 10, stride: 3).last, "t29")
+        XCTAssertEqual(RadarFrameStore.thin(times, count: 10, stride: 3).count, 10)
+        XCTAssertEqual(RadarFrameStore.thin(times, count: 4, stride: 1), ["t26", "t27", "t28", "t29"])
+        XCTAssertEqual(Set(RadarBase.allCases.map(\.title)).count, 3)
+    }
     func testThunderFlashes() {
         let e = makeEngine(.thunder); _ = sim(e, seconds: 40, from: Date())
         XCTAssertGreaterThan(e.stats.flashes, 0)

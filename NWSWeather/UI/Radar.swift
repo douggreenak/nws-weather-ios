@@ -5,9 +5,9 @@ import MapKit
 
 /// Tile overlay that asks the NCEP WMS server for a transparent PNG per Web-Mercator tile.
 final class WMSRadarOverlay: MKTileOverlay {
-    let region: RadarRegion, time: String
-    init(region: RadarRegion, time: String) {
-        self.region = region; self.time = time
+    let source: RadarSource, time: String
+    init(source: RadarSource, time: String) {
+        self.source = source; self.time = time
         super.init(urlTemplate: nil)
         tileSize = CGSize(width: 256, height: 256); canReplaceMapContent = false
     }
@@ -15,14 +15,26 @@ final class WMSRadarOverlay: MKTileOverlay {
         let world = 20037508.342789244, n = Double(1 << path.z), size = world * 2 / n
         let minX = -world + Double(path.x) * size, maxY = world - Double(path.y) * size
         let bbox = "\(minX),\(maxY - size),\(minX + size),\(maxY)"
-        return URL(string: "https://opengeo.ncep.noaa.gov/geoserver/\(region.rawValue)/\(region.layer)/ows?service=WMS&version=1.1.1&request=GetMap&layers=\(region.layer)&styles=&format=image/png&transparent=true&srs=EPSG:3857&bbox=\(bbox)&width=256&height=256\(time.isEmpty ? "" : "&time=\(time)")")!
+        return URL(string: "\(source.endpoint)?service=WMS&version=1.1.1&request=GetMap&layers=\(source.layer)&styles=&format=image/png&transparent=true&srs=EPSG:3857&bbox=\(bbox)&width=256&height=256\(time.isEmpty ? "" : "&time=\(time)")")!
+    }
+}
+
+/// NWS-style base map: NOAA's geopolitical fill, state and county lines, drawn in place of Apple's map.
+final class NWSBaseOverlay: MKTileOverlay {
+    init() { super.init(urlTemplate: nil); tileSize = CGSize(width: 256, height: 256); canReplaceMapContent = true }
+    override func url(forTilePath path: MKTileOverlayPath) -> URL {
+        let world = 20037508.342789244, n = Double(1 << path.z), size = world * 2 / n
+        let minX = -world + Double(path.x) * size, maxY = world - Double(path.y) * size
+        let bbox = "\(minX),\(maxY - size),\(minX + size),\(maxY)"
+        return URL(string: "https://opengeo.ncep.noaa.gov/geoserver/ows?service=WMS&version=1.1.1&request=GetMap&layers=geopolitical_fill,geopolitical,us_counties,state_boundary&styles=&format=image/png&transparent=false&srs=EPSG:3857&bbox=\(bbox)&width=256&height=256")!
     }
 }
 
 struct RadarMap: UIViewRepresentable {
     let center: CLLocationCoordinate2D
     let placeName: String
-    let region: RadarRegion
+    let source: RadarSource
+    var base: RadarBase = .apple
     let frames: [String]
     let index: Int
     var interactive = false
@@ -33,9 +45,7 @@ struct RadarMap: UIViewRepresentable {
     func makeUIView(context: Context) -> MKMapView {
         let m = MKMapView()
         m.delegate = context.coordinator
-        let cfg = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
-        cfg.pointOfInterestFilter = .excludingAll
-        m.preferredConfiguration = cfg
+        m.preferredConfiguration = Self.configuration(base)
         m.overrideUserInterfaceStyle = .dark
         m.showsCompass = false; m.showsScale = false
         m.isScrollEnabled = interactive; m.isZoomEnabled = interactive; m.isRotateEnabled = false; m.isPitchEnabled = false
@@ -45,17 +55,32 @@ struct RadarMap: UIViewRepresentable {
         return m
     }
 
+    static func configuration(_ base: RadarBase) -> MKMapConfiguration {
+        switch base {
+        case .apple, .nws:
+            let cfg = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+            cfg.pointOfInterestFilter = .excludingAll
+            return cfg
+        case .satellite:
+            let cfg = MKHybridMapConfiguration(elevationStyle: .flat)
+            cfg.pointOfInterestFilter = .excludingAll
+            return cfg
+        }
+    }
+
     func updateUIView(_ m: MKMapView, context: Context) {
         let c = context.coordinator
         m.isScrollEnabled = interactive; m.isZoomEnabled = interactive
-        if c.frames != frames || c.regionKey != region {
+        if c.baseKey != base { c.baseKey = base; m.preferredConfiguration = Self.configuration(base); c.frames = ["\u{0}"] }   // force the overlays to be rebuilt
+        if c.frames != frames || c.sourceKey != source {
             m.removeOverlays(m.overlays); c.renderers.removeAll()
-            c.frames = frames; c.regionKey = region
-            c.overlays = frames.map { WMSRadarOverlay(region: region, time: $0) }
-            for o in c.overlays { m.addOverlay(o, level: .aboveRoads) }
+            c.frames = frames; c.sourceKey = source
+            if base == .nws { m.addOverlay(NWSBaseOverlay(), level: .aboveLabels) }
+            c.overlays = frames.map { WMSRadarOverlay(source: source, time: $0) }
+            for o in c.overlays { m.addOverlay(o, level: .aboveLabels) }
         }
         c.index = index
-        for (i, o) in c.overlays.enumerated() { c.renderers[ObjectIdentifier(o)]?.alpha = i == index ? 0.82 : 0 }
+        for (i, o) in c.overlays.enumerated() { c.renderers[ObjectIdentifier(o)]?.alpha = i == index ? source.opacity : 0 }
         if c.centerKey != "\(center.latitude),\(center.longitude)" {
             c.centerKey = "\(center.latitude),\(center.longitude)"
             m.setRegion(MKCoordinateRegion(center: center, latitudinalMeters: spanMeters, longitudinalMeters: spanMeters), animated: false)
@@ -65,12 +90,13 @@ struct RadarMap: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
-        var frames: [String] = [], overlays: [WMSRadarOverlay] = [], index = 0, centerKey = "", regionKey: RadarRegion?
+        var frames: [String] = [], overlays: [WMSRadarOverlay] = [], index = 0, centerKey = "", sourceKey: RadarSource?, baseKey: RadarBase?
         var renderers: [ObjectIdentifier: MKTileOverlayRenderer] = [:]
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let b = overlay as? NWSBaseOverlay { return MKTileOverlayRenderer(tileOverlay: b) }
             guard let t = overlay as? WMSRadarOverlay else { return MKOverlayRenderer(overlay: overlay) }
             let r = MKTileOverlayRenderer(tileOverlay: t)
-            r.alpha = overlays.firstIndex(where: { $0 === t }) == index ? 0.82 : 0
+            r.alpha = overlays.firstIndex(where: { $0 === t }) == index ? t.source.opacity : 0
             renderers[ObjectIdentifier(t)] = r
             return r
         }
@@ -96,8 +122,11 @@ final class RadarPlayer {
     var index = 0
     var playing = true
     var failed = false
-    func load(_ region: RadarRegion) async {
-        let f = await RadarFrameStore.shared.frames(for: region)
+    func load(_ region: RadarRegion) async { await load(region.baseSource) }
+    func load(_ source: RadarSource) async {
+        frames = []; failed = false
+        let f = await RadarFrameStore.shared.frames(for: source)
+        if Task.isCancelled { return }
         frames = f; failed = f.isEmpty; index = max(0, f.count - 1)
         if f == [""] { frames = f }
     }
@@ -112,11 +141,27 @@ final class RadarPlayer {
 
 struct RadarLegend: View {
     var compact = false
+    var product: RadarProduct = .baseReflectivity
+    private var spec: (colors: [Color], labels: [String]) {
+        let rain: [Color] = [Color(red: 0.2, green: 0.9, blue: 0.9), .green, .yellow, .orange, .red, Color(red: 0.8, green: 0, blue: 0.7)]
+        switch product {
+        case .baseReflectivity, .compositeReflectivity, .siteReflectivity: return (rain, compact ? ["Light", "Heavy"] : ["Light", "Moderate", "Heavy"])
+        case .echoTops: return ([.blue, .cyan, .green, .yellow, .orange, .red, .purple], ["Low tops", "Medium", "Tall tops"])
+        case .precipType: return ([.green, .blue, .pink, .orange, .red], ["Rain", "Snow", "Mix", "Hail"])
+        case .siteVelocity: return ([.green, Color(white: 0.5), .red], ["Toward radar", "Calm", "Away from radar"])
+        case .hydrometeor: return ([.gray, .green, .cyan, .yellow, .orange, .red], ["Non-weather", "Rain", "Snow", "Hail"])
+        case .stormTotal, .oneHour: return ([Color(red: 0.2, green: 0.9, blue: 0.9), .green, .yellow, .orange, .red, .purple], ["Little", "Moderate", "A lot"])
+        case .infrared, .shortwave: return ([.white, .cyan, .blue, Color(white: 0.45), Color(white: 0.1)], ["Cold, high cloud", "", "Warm surface"])
+        case .waterVapor: return ([.white, .cyan, .blue, .orange, .brown], ["Moist", "", "Dry"])
+        case .visible: return ([.white, Color(white: 0.55), .black], ["Bright cloud", "", "Dark surface"])
+        }
+    }
     var body: some View {
+        let sp = spec
         VStack(spacing: 4) {
-            LinearGradient(colors: [Color(red: 0.2, green: 0.9, blue: 0.9), .green, .yellow, .orange, .red, Color(red: 0.8, green: 0, blue: 0.7)], startPoint: .leading, endPoint: .trailing)
-                .frame(height: 8).clipShape(Capsule())
-            HStack { Text("Light"); Spacer(); if !compact { Text("Moderate"); Spacer() }; Text("Heavy") }.font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.65)).lineLimit(1).fixedSize(horizontal: false, vertical: true)
+            LinearGradient(colors: sp.colors, startPoint: .leading, endPoint: .trailing).frame(height: 8).clipShape(Capsule())
+            HStack { ForEach(Array(sp.labels.enumerated()), id: \.offset) { i, l in if i > 0 { Spacer() }; Text(l) } }
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.65)).lineLimit(1).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -126,16 +171,19 @@ struct RadarPanel: View {
     let snap: WeatherSnapshot
     let player: RadarPlayer
     let region: RadarRegion
+    var source: RadarSource? = nil
+    var base: RadarBase = .apple
     var interactive = false
     var body: some View {
+        let src = source ?? region.baseSource
         ZStack(alignment: .topLeading) {
-            RadarMap(center: .init(latitude: snap.lat, longitude: snap.lon), placeName: "", region: region, frames: player.frames, index: player.index, interactive: interactive,
+            RadarMap(center: .init(latitude: snap.lat, longitude: snap.lon), placeName: "", source: src, base: base, frames: player.frames, index: player.index, interactive: interactive,
                      spanMeters: interactive ? 600_000 : 420_000)
             if player.frames.isEmpty && !player.failed { ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity) }
             if player.failed {
                 VStack(spacing: 10) {
                     Text("Radar imagery is unavailable right now.").font(.system(size: 14)).foregroundStyle(.white.opacity(0.85))
-                    Button("Try again") { Task { await player.load(region) } }.buttonStyle(.glass)
+                    Button("Try again") { Task { await player.load(src) } }.buttonStyle(.glass)
                 }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.35))
             }
             if let d = player.date(player.index) {

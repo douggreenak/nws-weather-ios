@@ -58,6 +58,7 @@ targets:
       - NWSWeather/Core/Units.swift
       - NWSWeather/Core/Astro.swift
       - NWSWeather/Core/RadarRegion.swift
+      - NWSWeather/Core/RadarProducts.swift
       - NWSWeather/Core/SkyTheme.swift
       - NWSWeather/Core/WeatherLoader.swift
       - NWSWeather/Core/SharedStore.swift

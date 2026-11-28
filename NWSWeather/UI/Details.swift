@@ -570,12 +570,45 @@ struct DetailSheet: View {
 struct RadarSheetBody: View {
     let snap: WeatherSnapshot
     @State private var player = RadarPlayer()
-    @State private var loop = true
+    @State private var product: RadarProduct = UserDefaults.standard.string(forKey: "radarProduct").flatMap(RadarProduct.init) ?? .baseReflectivity   // -radarProduct / -radarBase: demo hooks
+    @State private var base: RadarBase = UserDefaults.standard.string(forKey: "radarBase").flatMap(RadarBase.init) ?? .apple
     private var region: RadarRegion? { RadarRegion.of(lat: snap.lat, lon: snap.lon) }
+    private var products: [RadarProduct] { RadarProduct.available(region: region, station: snap.radarStation) }
+    private var current: RadarProduct { products.contains(product) ? product : (products.first ?? .infrared) }
+    private var source: RadarSource? { current.source(region: region, station: snap.radarStation) }
+
+    private func menu(_ icon: String, _ title: String, _ value: String, @ViewBuilder content: () -> some View) -> some View {
+        Menu { content() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon).font(.system(size: 14))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.5).foregroundStyle(.white.opacity(0.6))
+                    Text(value).font(.system(size: 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
+            }.padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
+        }.buttonStyle(.glass)
+    }
     var body: some View {
         VStack(spacing: 12) {
-            if let region {
-                RadarPanel(snap: snap, player: player, region: region, interactive: true)
+            VStack(spacing: 8) {
+                menu("chart.xyaxis.line", "Layer", current.title) {
+                    ForEach(RadarProduct.Group.allCases) { g in
+                        let items = products.filter { $0.group == g }
+                        if !items.isEmpty {
+                            Section(g.rawValue) {
+                                ForEach(items) { p in Button { product = p } label: { if p == current { Label(p.title, systemImage: "checkmark") } else { Text(p.title) } } }
+                            }
+                        }
+                    }
+                }.accessibilityIdentifier("radar.product")
+                menu(base.icon, "Map", base.title) {
+                    ForEach(RadarBase.allCases) { b in Button { base = b } label: { if b == base { Label(b.title, systemImage: "checkmark") } else { Text(b.title) } } }
+                }.accessibilityIdentifier("radar.base")
+            }
+            if let source {
+                RadarPanel(snap: snap, player: player, region: region ?? .conus, source: source, base: base, interactive: true)
                     .frame(height: 440).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.15), lineWidth: 1))
                     .accessibilityIdentifier("radar.map")
@@ -585,20 +618,17 @@ struct RadarSheetBody: View {
                     Slider(value: Binding(get: { Double(player.index) }, set: { player.playing = false; player.index = Int($0.rounded()) }), in: 0...Double(max(1, player.frames.count - 1)), step: 1)
                         .tint(.white).disabled(player.frames.count < 2)
                 }
-                Block(title: "Legend") { RadarLegend() }
-            } else {
-                Picker("Mode", selection: $loop) { Text("Loop").tag(true); Text("Latest").tag(false) }.pickerStyle(.segmented)
-                RadarGIFView(station: snap.radarStation, loop: loop).aspectRatio(600.0 / 550.0, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                Block(title: "Legend", footnote: current.detail) { RadarLegend(product: current) }
             }
-            Block(title: "About this radar") {
-                StatRow(label: "Product", value: "Base reflectivity")
-                StatRow(label: "Coverage", value: region?.title ?? "Station \(snap.radarStation ?? "—")")
-                StatRow(label: "Frames", value: player.frames.isEmpty ? "—" : "\(player.frames.count) over about the last hour")
+            Block(title: "About this layer") {
+                StatRow(label: "Product", value: current.title)
+                StatRow(label: "Source", value: current.isSatellite ? "NOAA nowCOAST · global satellite mosaic (hourly)" : current.group == .site ? "NWS radar \(snap.radarStation ?? "—")" : "NWS radar mosaic · \(region?.title ?? "—")")
+                StatRow(label: "Frames", value: player.frames.isEmpty ? "—" : "\(player.frames.count) loop frames")
                 StatRow(label: "Nearest radar site", value: snap.radarStation ?? "—")
                 if let s = snap.radarStation, let url = URL(string: "https://radar.weather.gov/station/\(s)/standard") { Link("Open on radar.weather.gov", destination: url).font(.system(size: 15, weight: .semibold)) }
             }
         }
-        .task(id: "\(snap.lat)") { if let region { await player.load(region) } }
+        .task(id: "\(snap.lat),\(current.rawValue)") { if let source { await player.load(source) } }
         .task { await player.run() }
     }
 }

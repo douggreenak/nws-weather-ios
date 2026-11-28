@@ -134,3 +134,7 @@ MIT. Weather data © U.S. National Weather Service (public domain).
 ## Airport / Observation card: aviation text
 
 Tapping the Observation card also shows the raw aviation products for the station, each beside a plain-English reading: the latest METAR (NWS observation `rawMessage`), the TAF (NWS Aviation Weather Center, aviationweather.gov) and the regional AIRMET bulletins (api.weather.gov `WA0`–`WA9` products, chosen by location). Decoders live in `NWSWeather/Core/Aviation.swift`.
+
+## Radar page: layers and base maps
+
+The radar sheet has two dropdowns. **Layer**: NWS national mosaics (base and composite reflectivity, echo tops, precipitation type), nearest-site radar (high-res reflectivity, storm-relative velocity, hydrometeor classification, storm-total and one-hour precipitation), and NOAA global satellite mosaics (infrared/thermal, shortwave infrared, water vapor, visible). **Map**: Apple Maps, a National Weather Service map (NOAA geopolitical, state and county boundaries), or Apple Satellite imagery. Layer definitions are in `NWSWeather/Core/RadarProducts.swift`; launch args `-radarProduct <name> -radarBase apple|nws|satellite` pre-select them.
