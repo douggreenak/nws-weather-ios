@@ -7,7 +7,7 @@ import SwiftUI
 struct FXSurface: Equatable { var id: String; var rect: CGRect; var radius: CGFloat; var pinned = false }
 
 private struct P { // eased parameters
-    var sky = 0.5, rain = 0.0, snow = 0.0, ice = 0.0, fog = 0.0, haze = 0.0, wind = 0.0, windX = 0.0, thunder = 0.0, day = 1.0, night = 0.0
+    var sky = 0.5, rain = 0.0, snow = 0.0, ice = 0.0, fog = 0.0, haze = 0.0, wind = 0.0, windX = 0.0, thunder = 0.0, day = 1.0, night = 0.0, cold = 0.0
 }
 
 private final class Surf {
@@ -20,13 +20,24 @@ private final class Surf {
     struct Runner { var x: Double; var y: Double; var r: Double; var v = 0.0; var pause: Double; var run = 0.0; var runFor: Double; var trail: [CGPoint] = [] }
     var runners: [Runner] = []
     var width = 0.0
+    var prevY: Double?
+    struct Icicle { var u: Double; var len: Double; var target: Double; var w: Double; var lean: Double }
+    var icicles: [Icicle] = []
 }
 
 final class FXEngine {
     // Configuration
     var mode: EffectsMode = .full
     var speed = 1.0                       // time-lapse multiplier for accumulation
-    var surfaces: [String: FXSurface] = [:]
+    var surfaces: [String: FXSurface] = [:] { didSet { noteSurfaceUpdate(old: oldValue) } }
+    private var surfStamp = CFAbsoluteTimeGetCurrent()
+    private var surfVel: [String: Double] = [:]          // vertical px/s, from successive layout updates
+    private func noteSurfaceUpdate(old: [String: FXSurface]) {
+        let now = CFAbsoluteTimeGetCurrent(), dt = now - surfStamp
+        guard dt > 0.002 else { return }
+        for (id, s) in surfaces { if let o = old[id] { let v = Double(s.rect.minY - o.rect.minY) / dt; surfVel[id] = (surfVel[id] ?? 0) * 0.4 + v * 0.6 } }
+        surfStamp = now
+    }
     var topInset: CGFloat = 70
     var overlayOffset: CGPoint = .zero    // difference between global and canvas origin
     var seed: UInt64 = 1
@@ -37,7 +48,7 @@ final class FXEngine {
         let w = s.wx
         tgt = P(sky: w.sky, rain: w.rain, snow: w.snow, ice: w.ice, fog: w.fog, haze: w.haze, wind: w.wind, windX: s.windX,
                 thunder: w.thunder ? 1 : 0,
-                day: smooth(clamp((s.altitude + 2) / 10)), night: clamp((-s.altitude - 4) / 8))
+                day: smooth(clamp((s.altitude + 2) / 10)), night: clamp((-s.altitude - 4) / 8), cold: clamp((33 - s.tempF) / 12))
     }
     func snap() { cur = tgt }
 
@@ -48,6 +59,14 @@ final class FXEngine {
     private var states: [String: Surf] = [:]
     private struct Lander { var x: Double; var y: Double; var v: Double; var rain: Bool; var r: Double; var p: Double; var id: String; var tx: Double }
     private var landers: [Lander] = []
+    private struct Chunk { var x: Double; var y: Double; var vx: Double; var vy: Double; var r: Double; var l: Double; var ice: Bool; var from: String }
+    private var chunks: [Chunk] = []
+    private struct Dust { var x: Double; var y: Double; var vx: Double; var vy: Double; var r: Double; var l: Double; var L: Double }
+    private var dust: [Dust] = []
+    private var shakeRequested = false
+    /// Shake the phone: knock snow off the tiles and break the icicles. Precipitation keeps collecting afterwards.
+    func shake() { shakeRequested = true }
+    private var gust: Double { sin(t * 0.7) * 0.5 + sin(t * 1.9 + 1) * 0.3 + sin(t * 4.1) * 0.2 }
     private struct Drop { var x: Double; var y: Double; var v: Double; var r: Double; var from: String }
     private var drops: [Drop] = []
     private struct Spark { var x: Double; var y: Double; var vx: Double; var vy: Double; var r: Double; var l: Double; var L: Double }
@@ -74,7 +93,7 @@ final class FXEngine {
     var frameInterval: Double {
         if suspended { return 0.5 }
         let low = ProcessInfo.processInfo.isLowPowerModeEnabled
-        let busy = cur.rain > 0.02 || cur.snow > 0.02 || cur.ice > 0.02 || cur.thunder > 0.1 || flash > 0.01 || stats.hanging > 0 || stats.runners > 0 || stats.landers > 0 || stats.maxPile > 0.5
+        let busy = cur.rain > 0.02 || cur.snow > 0.02 || cur.ice > 0.02 || cur.thunder > 0.1 || flash > 0.01 || stats.hanging > 0 || stats.runners > 0 || stats.landers > 0 || !chunks.isEmpty || !dust.isEmpty || stats.maxPile > 0.5
         return busy ? (low ? 1.0 / 30 : 1.0 / 60) : (low ? 1.0 / 15 : 1.0 / 24)
     }
 
@@ -101,17 +120,22 @@ final class FXEngine {
         let k = min(1, dt * 1.2)
         func e(_ a: inout Double, _ b: Double) { a += (b - a) * k }
         e(&cur.sky, tgt.sky); e(&cur.rain, tgt.rain); e(&cur.snow, tgt.snow); e(&cur.ice, tgt.ice); e(&cur.fog, tgt.fog); e(&cur.haze, tgt.haze)
-        e(&cur.wind, tgt.wind); e(&cur.windX, tgt.windX); e(&cur.thunder, tgt.thunder); e(&cur.day, tgt.day); e(&cur.night, tgt.night)
+        e(&cur.wind, tgt.wind); e(&cur.windX, tgt.windX); e(&cur.thunder, tgt.thunder); e(&cur.day, tgt.day); e(&cur.night, tgt.night); e(&cur.cold, tgt.cold)
         guard mode != .off else { return }
         simulateFront(dt)
     }
 
     private var red: Double { mode == .reduced ? 0.35 : 1 }
-    private var slant: Double { cur.windX * 180 + cur.wind * 40 * (cur.windX < 0 ? -1 : 1) }
+    private var slant: Double { cur.windX * 180 + cur.wind * 40 * (cur.windX < 0 ? -1 : 1) + gust * cur.wind * 55 }
 
     // MARK: Surfaces
     private func visibleSurfaces() -> [FXSurface] {
-        surfaces.values.filter { s in
+        // Layout updates arrive a frame behind the display; extrapolate by the scroll velocity so piles stay glued to their tiles.
+        let age = CFAbsoluteTimeGetCurrent() - surfStamp
+        let lead = max(0, min(0.034, age)) * max(0, 1 - age / 0.08)
+        return surfaces.values.map { s -> FXSurface in
+            var q = s; q.rect = s.rect.offsetBy(dx: 0, dy: CGFloat((surfVel[s.id] ?? 0) * lead)); return q
+        }.filter { s in
             let r = s.rect
             return r.width >= 60 && r.height >= 30 && r.maxY > -40 && r.minY < size.height + 40 && r.maxX > 0 && r.minX < size.width
                 && (s.pinned || r.minY > topInset)
@@ -126,6 +150,14 @@ final class FXEngine {
         var n = Double.random(in: 0...6)
         st.noise = (0..<cols).map { _ in n += .random(in: -0.4...0.4); return 0.8 + sin(n) * 0.2 + .random(in: 0...0.1) }
         if let o = old { st.wet = o.wet; for i in 0..<cols { st.snow[i] = o.snow[min(o.cols - 1, Int(Double(i) / Double(cols) * Double(o.cols)))] } }
+        if let o = old, !o.icicles.isEmpty { st.icicles = o.icicles }
+        else {
+            let n = max(3, Int((s.rect.width - s.radius * 2) / 26))
+            st.icicles = (0..<n).map { i in
+                let target = 4 + pow(Double.random(in: 0...1), 2.0) * 30
+                return Surf.Icicle(u: (Double(i) + Double.random(in: 0.1...0.9)) / Double(n), len: target * cur.cold * 0.8, target: target, w: .random(in: 3.2...7), lean: .random(in: -0.12...0.12))
+            }
+        }
         let nd = max(2, Int((s.rect.width - s.radius * 2) / 78))
         st.drips = (0..<nd).map { i in Surf.Drip(u: (Double(i) + 0.25 + .random(in: 0...0.5)) / Double(nd), size: .random(in: 0...0.4), rate: .random(in: 0.5...1.5)) }
         states[s.id] = st
@@ -161,6 +193,37 @@ final class FXEngine {
         } }
     }
 
+    // MARK: Shedding (scroll / shake)
+    private func shedSnow(_ s: FXSurface, _ st: Surf, fraction f: Double, vy: Double, all: Bool) {
+        var acc = 0.0, accX = 0.0
+        for i in 0..<st.cols {
+            let h = st.snow[i]; if h <= 0.05 { continue }
+            let take = h * f * (all ? 1 : (0.6 + st.noise[i] * 0.4))
+            st.snow[i] = h - take
+            let x = Double(s.rect.minX) + (Double(i) + 0.5) / Double(st.cols) * Double(s.rect.width)
+            acc += take; accX += take * x
+            if acc > 2.2, chunks.count < 240 {
+                let cx = accX / acc
+                chunks.append(Chunk(x: cx + .random(in: -4...4), y: edgeY(s, cx) - h * 0.5, vx: .random(in: -40...40) + slant * 0.1, vy: vy + .random(in: -40...25), r: min(5.5, 1.5 + acc * 0.7), l: 0, ice: false, from: s.id))
+                acc = 0; accX = 0
+            }
+        }
+    }
+    private func breakIcicles(_ s: FXSurface, _ st: Surf) {
+        let bottom = Double(s.rect.maxY)
+        for i in st.icicles.indices where st.icicles[i].len > 3 && chunks.count < 260 {
+            let x = Double(s.rect.minX + s.radius) + st.icicles[i].u * Double(s.rect.width - s.radius * 2)
+            chunks.append(Chunk(x: x, y: bottom + st.icicles[i].len * 0.5, vx: .random(in: -25...25), vy: .random(in: 0...60), r: st.icicles[i].len, l: 0, ice: true, from: s.id))
+            st.icicles[i].len = 0
+        }
+    }
+    private func puff(_ x: Double, _ y: Double, _ r: Double, ice: Bool) {
+        guard dust.count < 400 else { return }
+        for _ in 0..<(ice ? 3 : 4 + Int(r)) {
+            dust.append(Dust(x: x + .random(in: -4...4), y: y - .random(in: 0...3), vx: .random(in: -55...55), vy: -.random(in: 20...85), r: .random(in: 0.8...2.2) * (ice ? 0.7 : 1), l: .random(in: 0.35...0.8), L: 0.8))
+        }
+    }
+
     // MARK: Front simulation
     private func simulateFront(_ dt: Double) {
         let S = visibleSurfaces()
@@ -171,6 +234,23 @@ final class FXEngine {
 
         for s in S {
             let st = state(for: s)
+            // snow slides off when the tile is moving (scrolling) and everything lets go on a shake
+            let dy = st.prevY.map { Double(s.rect.minY) - $0 } ?? 0; st.prevY = Double(s.rect.minY)
+            let sv = dt > 0 ? abs(dy) / dt : 0
+            let shed = shakeRequested ? 1.0 : clamp((sv - 140) / 2200) * 0.5
+            if shed > 0.01 { shedSnow(s, st, fraction: shed, vy: dt > 0 ? dy / dt * 0.15 : 0, all: shakeRequested) }
+            if shakeRequested { breakIcicles(s, st); st.wet = 0; st.runners.removeAll(); for k in st.drips.indices { st.drips[k].size = 0 } }
+            // icicles grow when it is freezing (faster while there is meltwater), shrink and drip when it thaws
+            let bottomY = Double(s.rect.maxY)
+            for k in st.icicles.indices {
+                let tgt = st.icicles[k].target * cur.cold
+                let wetBoost = (st.wet > 0.05 || cur.snow > 0.05 || cur.rain > 0.05) ? 4.0 : 1.0
+                let rate = (cur.cold > 0.05 ? 0.02 * wetBoost : 0.12) * speed
+                st.icicles[k].len += (tgt - st.icicles[k].len) * min(1, dt * rate)
+                if cur.cold < 0.05, st.icicles[k].len > 2, Double.random(in: 0...1) < dt * 0.5 {
+                    drops.append(Drop(x: Double(s.rect.minX + s.radius) + st.icicles[k].u * Double(s.rect.width - s.radius * 2) + st.icicles[k].len * st.icicles[k].lean, y: bottomY + st.icicles[k].len, v: 15, r: .random(in: 1.7...2.5), from: s.id))
+                }
+            }
             if rainK > 0.02 {
                 var n = Double(s.rect.width) / 100 * 9 * pow(rainK, 1.15) * dt
                 n = n.rounded(.down) + (Double.random(in: 0...1) < n.truncatingRemainder(dividingBy: 1) ? 1 : 0)
@@ -184,18 +264,23 @@ final class FXEngine {
                 n = n.rounded(.down) + (Double.random(in: 0...1) < n.truncatingRemainder(dividingBy: 1) ? 1 : 0)
                 for _ in 0..<Int(n) {
                     let x = Double.random(in: (s.rect.minX + s.radius * 0.7)...(s.rect.maxX - s.radius * 0.7))
-                    landers.append(Lander(x: x - slant * 0.15, y: edgeY(s, x) - .random(in: 20...64), v: .random(in: 55...105), rain: false, r: .random(in: 1.2...2.8), p: .random(in: 0...6.3), id: s.id, tx: x))
+                    let fr = Double.random(in: 1.2...2.8)
+                    landers.append(Lander(x: x - slant * 0.15, y: edgeY(s, x) - .random(in: 20...64), v: 36 + fr * 21 + .random(in: 0...14), rain: false, r: fr, p: .random(in: 0...6.3), id: s.id, tx: x))
                 }
             }
             // melt: rain, and a slow thaw once snowfall stops
-            let melt = (cur.rain * 0.9 + (cur.snow < 0.05 ? 0.12 : 0) + (cur.day > 0.5 && cur.snow < 0.05 ? 0.1 : 0)) * dt * (speed > 1 ? speed * 0.5 : 1)
-            if melt > 0 { for i in 0..<st.cols where st.snow[i] > 0 { st.snow[i] = max(0, st.snow[i] - melt * (0.6 + st.noise[i] * 0.4)) } }
+            let melt = (cur.rain * 0.9 + (cur.snow < 0.05 ? 0.12 : 0) + (cur.day > 0.5 && cur.snow < 0.05 ? 0.1 : 0)) * dt * (speed > 1 ? speed * 0.5 : 1) * (1 - cur.cold)
+            if melt > 0 {
+                var melted = 0.0
+                for i in 0..<st.cols where st.snow[i] > 0 { let d = min(st.snow[i], melt * (0.6 + st.noise[i] * 0.4)); st.snow[i] -= d; melted += d }
+                st.wet = min(1, st.wet + melted / Double(st.cols) * 0.08)
+            }
             relax(st)
             st.wet = max(0, st.wet - dt * (cur.rain > 0.05 ? 0.004 : 0.035))
             // hanging drips detach and fall
             let bottom = Double(s.rect.maxY)
             for i in 0..<st.drips.count {
-                if st.wet > 0.06 {
+                if st.wet > 0.06, cur.cold < 0.5 {
                     st.drips[i].size += dt * st.wet * st.drips[i].rate * 0.33
                     if st.drips[i].size >= 1 {
                         st.drips[i].size = .random(in: 0.05...0.2)
@@ -212,7 +297,7 @@ final class FXEngine {
             while i < st.runners.count {
                 var q = st.runners[i]
                 if q.pause > 0 { q.pause -= dt; q.v *= 0.9 }
-                else { q.v = min(120, q.v + 320 * dt); q.run += dt; if q.run > q.runFor { q.pause = .random(in: 0.3...1.4); q.run = 0; q.runFor = .random(in: 0.25...0.7) } }
+                else { q.v = min(40 + q.r * 45, q.v + 320 * dt); q.run += dt; if q.run > q.runFor { q.pause = .random(in: 0.3...1.4); q.run = 0; q.runFor = .random(in: 0.25...0.7) } }
                 q.y += q.v * dt; q.x += sin(q.y * 0.08) * dt * 6
                 q.trail.append(CGPoint(x: q.x, y: q.y)); if q.trail.count > 24 { q.trail.removeFirst() }
                 if q.y >= bottom - 1 {
@@ -222,6 +307,18 @@ final class FXEngine {
                     st.runners.remove(at: i); continue
                 }
                 st.runners[i] = q; i += 1
+            }
+            var ra = 0
+            while ra < st.runners.count {   // beads that meet merge into one bigger, faster bead
+                var rb = ra + 1
+                while rb < st.runners.count {
+                    let A = st.runners[ra], B = st.runners[rb]
+                    if abs(A.x - B.x) < 2.8, abs(A.y - B.y) < 6 {
+                        var m = A.r >= B.r ? A : B; m.r = min(3.4, (A.r * A.r + B.r * B.r).squareRoot()); m.v = max(A.v, B.v); m.pause = 0
+                        st.runners[ra] = m; st.runners.remove(at: rb)
+                    } else { rb += 1 }
+                }
+                ra += 1
             }
             runnersN += st.runners.count
             for j in 0..<st.cols { maxPile = max(maxPile, st.snow[j]) }
@@ -242,7 +339,7 @@ final class FXEngine {
                     landers.remove(at: i); continue
                 }
             } else {
-                p.y += p.v * dt; p.p += dt * 2.2; p.x += (sin(p.p) * 14 + slant * 0.25) * dt
+                p.y += p.v * dt; p.p += dt * (1.2 + 2.4 / p.r); p.x += (sin(p.p) * (15 - p.r * 2.4) + slant * 0.25 + gust * 14) * dt
                 if p.y >= ty - 1 {
                     if cur.rain < 0.3 || Double.random(in: 0...1) < 0.3 { addSnow(s, state(for: s), x: min(max(p.x, Double(s.rect.minX + s.radius * 0.7)), Double(s.rect.maxX - s.radius * 0.7)), amount: p.r * 0.5 + 0.2) }
                     landers.remove(at: i); continue
@@ -266,6 +363,28 @@ final class FXEngine {
             if d.y > Double(size.height) + 20 { drops.remove(at: i); continue }
             drops[i] = d; i += 1
         }
+        // chunks of snow (and broken icicles) falling off tiles: they land on whatever tile is below
+        i = 0
+        while i < chunks.count {
+            var c = chunks[i]; let py = c.y
+            c.vy += 1500 * dt; c.vx *= pow(0.45, dt); c.x += c.vx * dt; c.y += c.vy * dt; c.l += dt
+            var hit: FXSurface?
+            for s in S where s.id != c.from {
+                let ty = edgeY(s, c.x)
+                if c.x > Double(s.rect.minX + s.radius * 0.5), c.x < Double(s.rect.maxX - s.radius * 0.5), py < ty, c.y >= ty { hit = s; break }
+            }
+            if let h = hit {
+                puff(c.x, edgeY(h, c.x), c.r, ice: c.ice)
+                if !c.ice { addSnow(h, state(for: h), x: c.x, amount: c.r * 0.5) }
+                chunks.remove(at: i); continue
+            }
+            if c.y > Double(size.height) + 30 || c.l > 3 { chunks.remove(at: i); continue }
+            if !c.ice, dust.count < 400, Double.random(in: 0...1) < dt * 8 { dust.append(Dust(x: c.x, y: c.y, vx: .random(in: -25...25), vy: .random(in: -10...30), r: .random(in: 0.8...1.8), l: .random(in: 0.3...0.6), L: 0.6)) }
+            chunks[i] = c; i += 1
+        }
+        i = 0
+        while i < dust.count { dust[i].l -= dt; if dust[i].l <= 0 { dust.remove(at: i); continue }; dust[i].vy += 140 * dt; dust[i].vx *= pow(0.3, dt); dust[i].x += dust[i].vx * dt; dust[i].y += dust[i].vy * dt; i += 1 }
+        shakeRequested = false
         // sparks & ripples
         i = 0
         while i < sparks.count { sparks[i].l -= dt; if sparks[i].l <= 0 { sparks.remove(at: i); continue }; sparks[i].vy += 900 * dt; sparks[i].x += sparks[i].vx * dt; sparks[i].y += sparks[i].vy * dt; i += 1 }
@@ -280,7 +399,7 @@ final class FXEngine {
         if flash > 0.01 { flash *= pow(0.0009, dt) }
         if var b = bolt { b.age += dt; bolt = b.age > 0.55 ? nil : b }
 
-        stats.maxPile = maxPile; stats.hanging = hanging; stats.falling = drops.count; stats.runners = runnersN; stats.landers = landers.count
+        stats.maxPile = maxPile; stats.hanging = hanging; stats.falling = drops.count + chunks.count; stats.runners = runnersN; stats.landers = landers.count
     }
 
     private func splash(_ x: Double, _ y: Double, _ k: Double) {
@@ -468,10 +587,10 @@ final class FXEngine {
                 }
                 bead(&ctx, q.x, q.y, q.r)
             }
-            // hanging drips
             let bottom = Double(s.rect.maxY)
+            // hanging drips
             for d in st.drips where d.size >= 0.08 {
-                let x = Double(s.rect.minX + s.radius) + d.u * Double(s.rect.width - s.radius * 2), r = 1.2 + d.size * 3.1, cy = bottom + r * 0.5 + d.size * 3
+                let x = Double(s.rect.minX + s.radius) + d.u * Double(s.rect.width - s.radius * 2), r = 1.2 + d.size * 2.6 * (1 - max(0, d.size - 0.7) * 0.5), cy = bottom + r * 0.5 + d.size * 3 + max(0, d.size - 0.55) * r * 3.2
                 var p = Path()
                 p.move(to: CGPoint(x: x - r * 0.55, y: bottom - 0.5))
                 p.addQuadCurve(to: CGPoint(x: x - r, y: cy), control: CGPoint(x: x - r * 0.3, y: bottom + r * 0.5))
@@ -483,6 +602,42 @@ final class FXEngine {
                 let hr = max(0.6, r * 0.22)
                 ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.35 - hr, y: cy - r * 0.3 - hr, width: hr * 2, height: hr * 2)), with: .color(.white.opacity(0.9)))
             }
+        }
+        // icicles (drawn after every pile so the tile below never covers them)
+        for s in S {
+            guard let st = states[s.id] else { continue }
+            let bottom = Double(s.rect.maxY)
+            for ic in st.icicles where ic.len > 1.2 {
+                let x = Double(s.rect.minX + s.radius) + ic.u * Double(s.rect.width - s.radius * 2), len = ic.len, w = ic.w * min(1, len / 7 + 0.35)
+                let tipX = x + len * ic.lean
+                var p = Path()
+                p.move(to: CGPoint(x: x - w / 2, y: bottom - 0.5))
+                p.addQuadCurve(to: CGPoint(x: tipX, y: bottom + len), control: CGPoint(x: x - w * 0.3 + len * ic.lean * 0.3, y: bottom + len * 0.55))
+                p.addQuadCurve(to: CGPoint(x: x + w / 2, y: bottom - 0.5), control: CGPoint(x: x + w * 0.3 + len * ic.lean * 0.3, y: bottom + len * 0.55))
+                p.closeSubpath()
+                ctx.fill(p, with: .linearGradient(Gradient(colors: [Color.white.opacity(0.8), Color(red: 0.8, green: 0.92, blue: 1).opacity(0.5), Color(red: 0.7, green: 0.86, blue: 1).opacity(0.25)]),
+                                                  startPoint: CGPoint(x: x, y: bottom), endPoint: CGPoint(x: tipX, y: bottom + len)))
+                ctx.stroke(p, with: .color(.white.opacity(0.5)), lineWidth: 0.6)
+                var hl = Path(); hl.move(to: CGPoint(x: x - w * 0.12, y: bottom + 1)); hl.addLine(to: CGPoint(x: x - w * 0.05 + len * ic.lean * 0.6, y: bottom + len * 0.72))
+                ctx.stroke(hl, with: .color(.white.opacity(0.85)), style: StrokeStyle(lineWidth: 0.8, lineCap: .round))
+            }
+        }
+        for c in chunks {
+            let a = clamp(1 - c.l / 3)
+            if c.ice {
+                let L = max(4, c.r), ang = atan2(c.vy, c.vx) - .pi / 2
+                var q = Path(); q.move(to: CGPoint(x: 0, y: -L / 2)); q.addLine(to: CGPoint(x: 1.6, y: L / 2)); q.addLine(to: CGPoint(x: -1.6, y: L / 2)); q.closeSubpath()
+                var l = ctx; l.translateBy(x: c.x, y: c.y); l.rotate(by: .radians(ang))
+                l.fill(q, with: .color(Color(red: 0.88, green: 0.96, blue: 1).opacity(0.85 * a)))
+            } else {
+                let w = Color.white.opacity(0.95 * a)
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - c.r, y: c.y - c.r * 0.8, width: c.r * 2, height: c.r * 1.6)), with: .color(w))
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - c.r * 1.2, y: c.y - c.r * 0.2, width: c.r * 1.1, height: c.r)), with: .color(w))
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x + c.r * 0.2, y: c.y - c.r * 0.9, width: c.r * 1.1, height: c.r)), with: .color(w))
+            }
+        }
+        for d in dust {
+            ctx.fill(Path(ellipseIn: CGRect(x: d.x - d.r, y: d.y - d.r, width: d.r * 2, height: d.r * 2)), with: .color(.white.opacity(clamp(d.l / d.L) * 0.75)))
         }
         // falling drips
         for d in drops {
@@ -518,7 +673,7 @@ final class FXEngine {
         for i in 0..<n {
             let x = Double(s.rect.minX) + (Double(i) + 0.5) / Double(n) * Double(s.rect.width)
             let ey = edgeY(s, x)
-            top.append(CGPoint(x: x, y: ey - st.snow[i] * env(s, x))); base.append(CGPoint(x: x, y: ey + 1.5))
+            top.append(CGPoint(x: x, y: ey - st.snow[i] * env(s, x))); base.append(CGPoint(x: x, y: ey + 3))
         }
         var fill = Path()
         fill.move(to: base[0]); fill.addLines(top); fill.addLine(to: base[n - 1])
@@ -527,7 +682,9 @@ final class FXEngine {
         let y0 = Double(s.rect.minY)
         ctx.drawLayer { l in
             l.addFilter(.shadow(color: Color(red: 0.08, green: 0.16, blue: 0.35).opacity(0.28), radius: 4, x: 0, y: 1.5))
-            l.fill(fill, with: .linearGradient(Gradient(colors: [.white, Color(red: 0.93, green: 0.96, blue: 1), Color(red: 0.8, green: 0.87, blue: 0.96)]),
+            let wetK = min(1, st.wet * 1.6) * 0.55
+            func mix(_ a: (Double, Double, Double), _ b: (Double, Double, Double)) -> Color { Color(red: a.0 + (b.0 - a.0) * wetK, green: a.1 + (b.1 - a.1) * wetK, blue: a.2 + (b.2 - a.2) * wetK) }
+            l.fill(fill, with: .linearGradient(Gradient(colors: [mix((1, 1, 1), (0.82, 0.89, 0.97)), mix((0.93, 0.96, 1), (0.74, 0.84, 0.95)), mix((0.8, 0.87, 0.96), (0.6, 0.72, 0.88))]),
                                                startPoint: CGPoint(x: 0, y: y0 - 18), endPoint: CGPoint(x: 0, y: y0 + 3)))
         }
         var line = Path(); line.addLines(top)

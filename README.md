@@ -1,43 +1,112 @@
-# Weather
+# NWS Weather
 
-A native iOS weather app (SwiftUI, iOS 26+ Liquid Glass) that uses **only National Weather Service data**:
-forecasts, hourly forecasts, gridpoint data, observations, alerts, Area Forecast Discussions and radar all come
-from `api.weather.gov` and `radar.weather.gov`. Sun/moon positions are computed locally.
+A native **iOS 26 / SwiftUI** weather app in the **Liquid Glass** design language that uses **only National Weather
+Service data**. Snow piles up on the glass cards, icicles grow from them when it freezes, and rain beads, runs and drips
+off them — all simulated live.
+
+<p align="center">
+  <img src="docs/screenshots/s01.png" width="230" alt="Clear day">
+  <img src="docs/screenshots/s03.png" width="230" alt="Blizzard with snow piles and icicles">
+  <img src="docs/screenshots/s02.png" width="230" alt="Rain dripping off tiles">
+</p>
+
+## Screenshots
+
+| | | |
+|---|---|---|
+| ![Clear day](docs/screenshots/s01.png) **Clear day** | ![Blizzard](docs/screenshots/s03.png) **Snow piles + icicles** | ![Rain](docs/screenshots/s02.png) **Rain on glass** |
+| ![Thunderstorm](docs/screenshots/s04.png) **Thunderstorm** | ![Dusk](docs/screenshots/s05.png) **Dusk** | ![Tiles](docs/screenshots/s13.png) **Detail tiles** |
+| ![Radar](docs/screenshots/s06.png) **Radar on Apple Maps** | ![Temperature](docs/screenshots/s07.png) **Temperature detail** | ![Moon](docs/screenshots/s08.png) **Moon phases** |
+| ![Locations](docs/screenshots/s09.png) **Multiple locations** | ![Wind](docs/screenshots/s10.png) **Wind detail** | ![Discussion](docs/screenshots/s11.png) **Forecast discussion** |
+| ![Daily](docs/screenshots/s12.png) **8-day forecast** | | |
+
+The app has light and dark icons (plus a tinted variant): see `NWSWeather/Assets.xcassets/AppIcon.appiconset`.
 
 ## Features
-- Liquid Glass cards (`glassEffect`), SF Symbols, adaptive sky gradients driven by sun altitude and conditions
-- Hourly forecast with sunrise/sunset markers, 7-day forecast with temperature range bars and expandable day/night text
-- NWS alerts (severity tinted, detail sheets), Forecast Discussion, animated NWS radar loop
-- Feels like, wind compass, humidity/dew point, pressure, visibility, 24-hour precipitation/snowfall, cloud cover,
-  sunrise/sunset arc, moon phase, nearest observation station
-- 48-hour temperature / precipitation / wind chart (Swift Charts)
-- Multiple locations (swipe between pages), search over a bundled US place list or `lat, lon`, "Use My Location"
-- °F/°C and Imperial/Metric
-- **Weather effects**: snow settles into piles on the glass cards and thaws; rain splashes on card tops, runs down the
-  glass and drips off card bottoms onto the cards below; lightning, fog, haze, clouds, stars and sun glow
-- **Simulator** (Settings): preview any condition, time of day and a time-lapse accumulation speed
 
-## Build
+- **Liquid Glass** cards (`glassEffect`, `GlassEffectContainer`), SF Symbols, sky gradients driven by sun altitude and conditions, procedural clouds, stars, sun glow and moon.
+- **Forecasts:** current conditions, hourly forecast with sunrise/sunset markers, 8-day forecast with temperature range bars, expandable day/night text, plus a full-day detail sheet.
+- **Everything is tappable** and opens a polished detail sheet with charts and stats: feels-like, wind (compass, gusts, 48 h chart), humidity/dew point, pressure, visibility, precipitation, cloud cover, sun, moon, observation station, temperature, each hour, each day.
+- **Drag to inspect** any graph: touch and drag across a chart to read the exact value and time at that point (press-and-hold on the 48-hour card so the page still scrolls).
+- **Radar:** NWS/NOAA base-reflectivity mosaics (CONUS, Alaska, Hawaii) animated over an Apple Maps base map, with a play/pause scrubber; falls back to the RIDGE station loop. Failed loads retry with back-off and offer a *Try again* button.
+- **Alerts** (severity tinted, detail sheets) and the Area Forecast Discussion.
+- **Multiple locations:** swipe between pages, search ~32,000 US places (bundled Census Gazetteer, sorted by distance from you, with a MapKit name fallback), `lat, lon` entry, *My Location*, reorder and delete.
+- **Settings:** °F/°C, imperial/metric, effects mode (full/reduced/off), and a **simulator** to preview any condition at any time of day.
+- **Moon:** a rendered moon with maria and craters, correct phase and terminator, earthshine, and an 8-night outlook.
+- **Refresh** shows a small system spinner while loading.
+
+### Weather effects
+
+All effects are drawn by a custom engine (`NWSWeather/FX`) on two `Canvas` layers, one behind and one in front of the cards, that treat every card as a physical surface.
+
+| Condition | What happens |
+|---|---|
+| Snow | Flakes wobble down (small ones drift more) and settle into a per-column height-map pile that slumps, smooths and is capped. Piles are anchored under the card's top edge and follow it while scrolling. |
+| Scrolling | Snow slides off moving cards in clumps that fall, puff into powder and re-land on the card below. |
+| Rain | Drops splash on card tops, bead on the glass, merge into bigger faster runners, run down with trails and drip off the bottom onto the next card. |
+| Cold | When it is near or below freezing, icicles grow from card bottoms (faster when wet), and break/drip when it thaws. Wet snow turns to slush. |
+| **Shake the phone** | Clears snow, rain and icicles from every card, with falling chunks. Precipitation keeps collecting afterwards. |
+| Other | Lightning flashes, fog, haze, wind-slanted precipitation with gusts, and adaptive frame rate (lower in calm weather, paused behind sheets, reduced in Low Power Mode). |
+
+## Data sources (NWS only)
+
+| Data | Source |
+|---|---|
+| Forecast, hourly, gridpoint data, observations, alerts, discussions | `api.weather.gov` |
+| Station radar loops | `radar.weather.gov` (RIDGE) |
+| Radar mosaics | NOAA/NCEP GeoServer WMS (`opengeo.ncep.noaa.gov`) |
+| Sunrise, sunset, sun altitude, moon phase | computed on-device |
+
+Apple MapKit is used only for the base map under the radar and to look up place names; no weather data comes from Apple
+or any other provider.
+
+## Architecture
+
+```
+NWSWeather/
+  Core/    NWS client, models, AppModel (@Observable), places search, radar region/frame store, astronomy, units
+  FX/      FXEngine (physics), FXViews (Canvas layers, schedule), cloud sprites
+  UI/      RootView (pager, top bar, pill), LocationPage, Cards, Tiles, Details (sheets + charts), Radar, Sheets, Shake
+  Resources/places.csv   bundled US places
+Fixtures/  captured real NWS responses used by tests
+Tools/     make_icons.swift (generates the app icons)
+```
+
+Cards register their frames with the engine through a SwiftUI preference (`fxSurface`). The engine extrapolates by
+scroll velocity so effects stay glued to cards between layout updates.
+
+## Build & run
+
+Requires Xcode 26+ and an iOS 26+ simulator or device.
+
 ```sh
 brew install xcodegen
 xcodegen generate
 open NWSWeather.xcodeproj
 ```
-Requires Xcode 26+. Run the `NWSWeather` scheme on an iOS 26+ simulator or device.
+
+The NWS asks API clients to identify themselves; adjust the User-Agent in `NWSWeather/Core/NWSClient.swift` if you fork.
 
 ## Tests
+
 ```sh
-xcodebuild test -project NWSWeather.xcodeproj -scheme NWSWeather \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
+xcodebuild build-for-testing -project NWSWeather.xcodeproj -scheme NWSWeather \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGNING_ALLOWED=NO
 ```
-- `NWSWeatherTests`: parsing of real captured NWS responses (`Fixtures/`), a full offline client pipeline, condition
-  classification, astronomy, units, search, and a headless simulation of the effects engine (snow accumulation/melt, rain
-  drips and cascade, lightning, reduced/off modes).
-- `NWSWeatherUITests`: drives the app against the live NWS API (launch, scrolling, day expansion, radar/chart modes,
-  units, simulator, add/search/remove locations, out-of-coverage error, refresh).
 
-Launch arguments for demos: `-demoPlace Anchorage -sim snow -simTime night -timelapse 20 -scrollTo daily -sheet settings`.
+`NWSWeatherTests` (27 tests) cover parsing of real NWS responses, the offline client pipeline, condition classification,
+astronomy, units, place search, radar regions, and a headless simulation of the effects engine (snow build-up and thaw,
+rain cascade, lightning, shake-to-clear, off/reduced modes). `NWSWeatherUITests` drives the app against the live API.
 
-## Data & coverage
-National Weather Service data covers the United States and its territories. Locations elsewhere show a clear
-out-of-coverage message.
+## Demo launch arguments
+
+```
+-demoPlace Anchorage          start at a place          -sim snow|rain|blizzard|thunder|clear
+-demoPlaces "A,B,C"           several places            -simTime Day|Dusk|Night
+-sheet detail-moon            open a sheet              -scrollTo hourly|daily|radar|tiles
+-prefillSnow 8                pre-built snow piles      -shakeAt 12   shake after 12 s
+```
+
+## License
+
+MIT. Weather data © U.S. National Weather Service (public domain).

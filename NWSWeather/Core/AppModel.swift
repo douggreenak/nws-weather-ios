@@ -12,6 +12,7 @@ struct SkyState: Equatable {
     var wx: WX
     var altitude: Double
     var windX: Double      // -1...1 horizontal lean of precipitation
+    var tempF: Double = 50 // drives icicles
     var isDay: Bool { altitude > -1 }
 }
 
@@ -168,6 +169,8 @@ final class AppModel {
         var windX = 0.0
         if let deg = snap?.current.windDeg, let mph = snap?.current.windMph { windX = -sin(deg * .pi / 180) * min(1, mph / 25) }
         if let sim { wx = WX.scenario(sim); if windX == 0 { windX = 0.35 } }
-        return SkyState(wx: wx, altitude: alt, windX: windX)
+        var temp = snap?.current.tempF ?? 50
+        if let sim { switch sim { case .snow, .lightSnow, .blizzard, .sleet: temp = min(temp, 22); case .freezingRain: temp = min(temp, 28); default: break } }
+        return SkyState(wx: wx, altitude: alt, windX: windX, tempF: temp)
     }
 }

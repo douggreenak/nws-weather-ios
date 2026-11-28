@@ -39,6 +39,7 @@ struct SeriesChart: View {
     var height: CGFloat = 160
     var nowRule = true
     var yFormat: ((Double) -> String)? = nil
+    @State private var touchX: CGFloat?
     private var domain: ClosedRange<Double> {
         let all = series.flatMap(\.pts), lo = all.map(\.v).min() ?? 0, hi = all.map(\.v).max() ?? 1
         let pad = max(1, (hi - lo) * 0.12)
@@ -95,7 +96,49 @@ struct SeriesChart: View {
         }
         .chartLegend(series.count > 1 ? .visible : .hidden)
         .chartForegroundStyleScale(domain: series.map(\.name), range: series.map(\.color))
+        .chartOverlay { proxy in inspector(proxy) }
         .frame(height: height)
+    }
+
+    /// Nearest sample of every series to a time.
+    private func nearest(_ t: Date) -> [(Series, SPt)] {
+        series.compactMap { s in s.pts.min(by: { abs($0.t.timeIntervalSince(t)) < abs($1.t.timeIntervalSince(t)) }).map { (s, $0) } }
+    }
+    private func inspector(_ proxy: ChartProxy) -> some View {
+        GeometryReader { g in
+            let plot = proxy.plotFrame.map { g[$0] } ?? g.frame(in: .local)
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { v in touchX = min(max(v.location.x, plot.minX), plot.maxX) }
+                        .onEnded { _ in withAnimation(.easeOut(duration: 0.25)) { touchX = nil } })
+                if let x = touchX, let t = proxy.value(atX: x - plot.minX, as: Date.self) {
+                    let hits = nearest(t)
+                    let snapX = hits.first.flatMap { proxy.position(forX: $0.1.t) }.map { $0 + plot.minX } ?? x
+                    Rectangle().fill(.white.opacity(0.75)).frame(width: 1.5, height: plot.height).position(x: snapX, y: plot.midY).allowsHitTesting(false)
+                    ForEach(Array(hits.enumerated()), id: \.offset) { _, h in
+                        if let py = proxy.position(forY: h.1.v) {
+                            Circle().fill(h.0.color).overlay(Circle().stroke(.white, lineWidth: 2)).frame(width: 11, height: 11)
+                                .position(x: snapX, y: py + plot.minY).allowsHitTesting(false)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(hits.first.map { Fmt.stamp($0.1.t, tz) } ?? "").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
+                        ForEach(Array(hits.enumerated()), id: \.offset) { _, h in
+                            HStack(spacing: 5) {
+                                Circle().fill(h.0.color).frame(width: 7, height: 7)
+                                Text((series.count > 1 ? h.0.name + " " : "") + (yFormat?(h.1.v) ?? String(format: "%.1f", h.1.v))).font(.system(size: 14, weight: .bold)).monospacedDigit()
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 12))
+                    .fixedSize()
+                    .position(x: min(max(snapX, plot.minX + 52), plot.maxX - 52), y: plot.minY + 22)
+                    .allowsHitTesting(false)
+                }
+            }
+        }
     }
 }
 

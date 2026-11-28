@@ -59,9 +59,9 @@ struct FXSurfaceKey: PreferenceKey {
 
 extension View {
     /// Registers this view's frame with the effects engine so snow can settle on it and rain can drip off it.
-    func fxSurface(_ id: String, radius: CGFloat = 26, pinned: Bool = false) -> some View {
+    func fxSurface(_ id: String, radius: CGFloat = 26, pinned: Bool = false, enabled: Bool = true) -> some View {
         background(GeometryReader { g in
-            Color.clear.preference(key: FXSurfaceKey.self, value: [FXSurface(id: id, rect: g.frame(in: .global), radius: radius, pinned: pinned)])
+            Color.clear.preference(key: FXSurfaceKey.self, value: enabled ? [FXSurface(id: id, rect: g.frame(in: .global), radius: radius, pinned: pinned)] : [])
         })
     }
 }

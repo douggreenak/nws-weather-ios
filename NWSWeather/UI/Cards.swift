@@ -287,6 +287,7 @@ struct ChartCard: View {
     let snap: WeatherSnapshot, units: Units, pid: String
     enum Mode: String, CaseIterable { case temp = "Temp", precip = "Precip", wind = "Wind" }
     @State private var mode: Mode = .temp
+    @State private var touchX: CGFloat?
     private struct Pt: Identifiable { let id = UUID(); let t: Date; let v: Double }
     private var pts: [Pt] {
         let h = Array(snap.hourly.prefix(48))
@@ -302,6 +303,33 @@ struct ChartCard: View {
         } else {
             Chart(data) { p in
                 LineMark(x: .value("Time", p.t), y: .value("Value", p.v)).interpolationMethod(.catmullRom).foregroundStyle(.white).lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            }
+        }
+    }
+    private func valueText(_ v: Double) -> String {
+        mode == .temp ? "\(Int(v.rounded()))\(units.temp.rawValue)" : mode == .precip ? "\(Int(v.rounded()))%" : "\(Int(v.rounded())) \(units.speedUnit)"
+    }
+    /// Press and hold, then drag, to read the exact value at any hour (a plain swipe still scrolls the page).
+    private func inspector(_ proxy: ChartProxy, _ data: [Pt]) -> some View {
+        GeometryReader { g in
+            let plot = proxy.plotFrame.map { g[$0] } ?? g.frame(in: .local)
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .gesture(LongPressGesture(minimumDuration: 0.15).sequenced(before: DragGesture(minimumDistance: 0))
+                        .onChanged { v in if case .second(true, let d?) = v { touchX = min(max(d.location.x, plot.minX), plot.maxX) } }
+                        .onEnded { _ in withAnimation(.easeOut(duration: 0.25)) { touchX = nil } })
+                if let x = touchX, let t = proxy.value(atX: x - plot.minX, as: Date.self),
+                   let p = data.min(by: { abs($0.t.timeIntervalSince(t)) < abs($1.t.timeIntervalSince(t)) }), let px = proxy.position(forX: p.t), let py = proxy.position(forY: p.v) {
+                    let sx = px + plot.minX
+                    Rectangle().fill(.white.opacity(0.75)).frame(width: 1.5, height: plot.height).position(x: sx, y: plot.midY).allowsHitTesting(false)
+                    Circle().fill(.white).overlay(Circle().stroke(.cyan, lineWidth: 3)).frame(width: 12, height: 12).position(x: sx, y: py + plot.minY).allowsHitTesting(false)
+                    VStack(spacing: 1) {
+                        Text(Fmt.stamp(p.t, snap.timeZone)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
+                        Text(valueText(p.v)).font(.system(size: 15, weight: .bold)).monospacedDigit()
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 5).glassEffect(.regular, in: .rect(cornerRadius: 12)).fixedSize()
+                    .position(x: min(max(sx, plot.minX + 48), plot.maxX - 48), y: plot.minY + 20).allowsHitTesting(false)
+                }
             }
         }
     }
@@ -321,6 +349,7 @@ struct ChartCard: View {
                     }
                 }
                 .chartYAxis { AxisMarks(position: .trailing) { _ in AxisGridLine().foregroundStyle(.white.opacity(0.12)); AxisValueLabel().foregroundStyle(.white.opacity(0.7)) } }
+                .chartOverlay { proxy in inspector(proxy, data) }
                 .frame(height: 170)
                 .contentShape(Rectangle()).onTapGesture { openDetail(mode == .temp ? .temperature : mode == .precip ? .precip : .wind) }
                 .accessibilityIdentifier("chart.view")

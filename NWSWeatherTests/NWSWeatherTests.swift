@@ -198,6 +198,23 @@ final class NWSWeatherTests: XCTestCase {
         e.apply(SkyState(wx: WX.scenario(s), altitude: 40, windX: 0)); e.snap()
         return e
     }
+    func testShakeClearsSnowButItKeepsCollecting() {
+        let e = makeEngine(.snow); e.speed = 20
+        var t = sim(e, seconds: 30, from: Date())
+        XCTAssertGreaterThan(e.stats.maxPile, 4)
+        e.shake(); t = sim(e, seconds: 0.017, from: t)
+        XCTAssertLessThan(e.stats.maxPile, 2, "shaking knocks the snow off")
+        _ = sim(e, seconds: 20, from: t)
+        XCTAssertGreaterThan(e.stats.maxPile, 2, "snow keeps collecting after a shake")
+    }
+    func testHiddenSurfaceIsNotRegistered() {
+        // The compact pill is only a surface while it is visible (no ghost snow pile on a view that does not exist).
+        let e = FXEngine()
+        e.surfaces = [:]
+        e.apply(SkyState(wx: WX.scenario(.snow), altitude: 40, windX: 0)); e.snap()
+        _ = sim(e, seconds: 5, from: Date())
+        XCTAssertEqual(e.stats.surfaces, 0); XCTAssertEqual(e.stats.maxPile, 0)
+    }
     func testSnowAccumulatesOnTiles() {
         let e = makeEngine(.snow); e.speed = 20
         _ = sim(e, seconds: 30, from: Date())

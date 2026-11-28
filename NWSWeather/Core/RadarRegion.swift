@@ -21,12 +21,19 @@ actor RadarFrameStore {
     func frames(for region: RadarRegion, count: Int = 10, stride step: Int = 3) async -> [String] {
         if let (t, f) = cache[region], Date().timeIntervalSince(t) < 120 { return f }
         guard let url = URL(string: "https://opengeo.ncep.noaa.gov/geoserver/\(region.rawValue)/\(region.layer)/ows?service=wms&version=1.3.0&request=GetCapabilities") else { return [] }
-        var req = URLRequest(url: url); req.setValue("NWSWeatherApp/1.0 (iOS)", forHTTPHeaderField: "User-Agent"); req.timeoutInterval = 15
-        guard let (d, _) = try? await URLSession.shared.data(for: req), let xml = String(data: d, encoding: .utf8),
-              let r = xml.range(of: #"<Dimension name="time"[^>]*>([^<]+)</Dimension>"#, options: .regularExpression) else { return cache[region]?.1 ?? [] }
+        var xml: String?
+        for attempt in 0..<4 {                       // the NCEP server occasionally answers 403/5xx under load: back off and retry
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(600 * attempt)) }
+            var req = URLRequest(url: url); req.setValue("NWSWeatherApp/1.0 (iOS; weather.gov radar viewer)", forHTTPHeaderField: "User-Agent"); req.timeoutInterval = 12
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            if let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200, let x = String(data: d, encoding: .utf8) { xml = x; break }
+        }
+        guard let xml, let r = xml.range(of: #"<Dimension name="time"[^>]*>([^<]+)</Dimension>"#, options: .regularExpression) else {
+            return cache[region]?.1 ?? [""]          // "" = ask the tile server for its latest frame (no time parameter)
+        }
         let inner = xml[r].drop(while: { $0 != ">" }).dropFirst().prefix(while: { $0 != "<" })
         let all = inner.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard !all.isEmpty else { return [] }
+        guard !all.isEmpty else { return [""] }
         // newest frame last, thinned so the loop covers roughly the last hour
         var picked: [String] = []
         var i = all.count - 1

@@ -250,27 +250,58 @@ struct MoonTile: View {
 
 struct MoonDisc: View {
     let phase: Double
+    // Fixed, seeded surface features (x, y in -1…1 moon-disc units, radius) so the same face always shows.
+    private static let maria: [(Double, Double, Double)] = [(-0.28, -0.34, 0.26), (0.08, -0.40, 0.20), (-0.05, -0.12, 0.24), (0.30, -0.16, 0.17), (-0.42, 0.02, 0.14), (0.22, 0.12, 0.2), (-0.12, 0.34, 0.16), (0.45, 0.30, 0.1)]
+    private static let craters: [(Double, Double, Double)] = [(0.12, 0.55, 0.07), (-0.5, 0.35, 0.05), (0.55, -0.35, 0.05), (-0.2, 0.62, 0.04), (0.35, 0.5, 0.045), (-0.62, -0.2, 0.04), (0.02, -0.7, 0.05), (0.6, 0.05, 0.035), (-0.35, -0.62, 0.04)]
+
+    private func lit(_ c: CGPoint, _ r: CGFloat) -> Path {
+        let waxing = phase < 0.5, illum = (1 - cos(2 * .pi * phase)) / 2
+        let rx = abs(cos(2 * .pi * phase)) * r
+        var p = Path()
+        p.move(to: CGPoint(x: c.x, y: c.y - r))
+        p.addArc(center: c, radius: r, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
+        let steps = 60, sign: Double = illum < 0.5 ? 1 : -1
+        for i in 0...steps {
+            let a = Double.pi / 2 - Double(i) / Double(steps) * .pi
+            p.addLine(to: CGPoint(x: c.x + sign * cos(a) * rx, y: c.y - sin(a) * r))
+        }
+        p.closeSubpath()
+        if !waxing { p = p.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 2 * c.x, ty: 0)) }
+        return p
+    }
+
     var body: some View {
         Canvas { ctx, size in
-            let r = min(size.width, size.height) / 2, c = CGPoint(x: size.width / 2, y: size.height / 2)
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(.black.opacity(0.4)))
-            let waxing = phase < 0.5, illum = (1 - cos(2 * .pi * phase)) / 2
-            let rx = abs(cos(2 * .pi * phase)) * r
-            var lit = Path()
-            lit.move(to: CGPoint(x: c.x, y: c.y - r))
-            lit.addArc(center: c, radius: r, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
-            // terminator: crescent bulges toward the lit side, gibbous away from it
-            let steps = 40
-            for i in 0...steps {
-                let a = Double.pi / 2 - Double(i) / Double(steps) * .pi
-                let sign: Double = illum < 0.5 ? 1 : -1
-                lit.addLine(to: CGPoint(x: c.x + sign * cos(a) * rx, y: c.y + sin(a) * -r))
+            let r = min(size.width, size.height) / 2 * 0.86, c = CGPoint(x: size.width / 2, y: size.height / 2)
+            let disc = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+            let illum = (1 - cos(2 * .pi * phase)) / 2
+            // soft glow that grows with illumination
+            let halo = Path(ellipseIn: CGRect(x: c.x - r * 1.12, y: c.y - r * 1.12, width: r * 2.24, height: r * 2.24))
+            ctx.fill(halo, with: .radialGradient(Gradient(colors: [Color(red: 0.85, green: 0.9, blue: 1).opacity(0.05 + 0.35 * illum), .clear]), center: c, startRadius: r * 0.95, endRadius: r * 1.12))
+            ctx.drawLayer { l in
+                l.clip(to: disc)
+                // surface
+                l.fill(disc, with: .radialGradient(Gradient(colors: [Color(red: 0.93, green: 0.92, blue: 0.88), Color(red: 0.78, green: 0.77, blue: 0.74)]), center: CGPoint(x: c.x - r * 0.2, y: c.y - r * 0.25), startRadius: 0, endRadius: r * 1.3))
+                l.drawLayer { m in
+                    m.addFilter(.blur(radius: r * 0.05))
+                    for (x, y, k) in Self.maria { m.fill(Path(ellipseIn: CGRect(x: c.x + x * r - k * r, y: c.y + y * r - k * r * 0.85, width: k * r * 2, height: k * r * 1.7)), with: .color(Color(red: 0.45, green: 0.46, blue: 0.5).opacity(0.55))) }
+                }
+                for (x, y, k) in Self.craters {
+                    let rect = CGRect(x: c.x + x * r - k * r, y: c.y + y * r - k * r, width: k * r * 2, height: k * r * 2)
+                    l.fill(Path(ellipseIn: rect), with: .color(Color(red: 0.55, green: 0.55, blue: 0.56).opacity(0.5)))
+                    l.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.35)), lineWidth: max(0.5, r * 0.012))
+                }
+                // night side: deep shade with a hint of earthshine, terminator softened
+                var shadow = disc; shadow.addPath(lit(c, r))
+                l.drawLayer { sh in
+                    sh.addFilter(.blur(radius: r * 0.07))
+                    sh.fill(shadow, with: .color(Color(red: 0.03, green: 0.04, blue: 0.08).opacity(0.93)), style: FillStyle(eoFill: true))
+                }
+                l.fill(shadow, with: .color(Color(red: 0.3, green: 0.36, blue: 0.5).opacity(0.1)), style: FillStyle(eoFill: true))   // earthshine
+                // limb darkening
+                l.fill(disc, with: .radialGradient(Gradient(colors: [.clear, .black.opacity(0.28)]), center: c, startRadius: r * 0.7, endRadius: r))
             }
-            lit.closeSubpath()
-            var l = ctx
-            if !waxing { l.translateBy(x: c.x, y: 0); l.scaleBy(x: -1, y: 1); l.translateBy(x: -c.x, y: 0) }
-            l.fill(lit, with: .linearGradient(Gradient(colors: [.white, Color(red: 0.86, green: 0.88, blue: 0.95)]), startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)))
-            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(0.35)), lineWidth: 1)
+            ctx.stroke(disc, with: .color(.white.opacity(0.18)), lineWidth: 0.8)
         }
         .accessibilityHidden(true)
     }

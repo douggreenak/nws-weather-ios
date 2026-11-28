@@ -15,7 +15,7 @@ final class WMSRadarOverlay: MKTileOverlay {
         let world = 20037508.342789244, n = Double(1 << path.z), size = world * 2 / n
         let minX = -world + Double(path.x) * size, maxY = world - Double(path.y) * size
         let bbox = "\(minX),\(maxY - size),\(minX + size),\(maxY)"
-        return URL(string: "https://opengeo.ncep.noaa.gov/geoserver/\(region.rawValue)/\(region.layer)/ows?service=WMS&version=1.1.1&request=GetMap&layers=\(region.layer)&styles=&format=image/png&transparent=true&srs=EPSG:3857&bbox=\(bbox)&width=256&height=256&time=\(time)")!
+        return URL(string: "https://opengeo.ncep.noaa.gov/geoserver/\(region.rawValue)/\(region.layer)/ows?service=WMS&version=1.1.1&request=GetMap&layers=\(region.layer)&styles=&format=image/png&transparent=true&srs=EPSG:3857&bbox=\(bbox)&width=256&height=256\(time.isEmpty ? "" : "&time=\(time)")")!
     }
 }
 
@@ -99,6 +99,7 @@ final class RadarPlayer {
     func load(_ region: RadarRegion) async {
         let f = await RadarFrameStore.shared.frames(for: region)
         frames = f; failed = f.isEmpty; index = max(0, f.count - 1)
+        if f == [""] { frames = f }
     }
     func run() async {
         while !Task.isCancelled {
@@ -131,7 +132,12 @@ struct RadarPanel: View {
             RadarMap(center: .init(latitude: snap.lat, longitude: snap.lon), placeName: "", region: region, frames: player.frames, index: player.index, interactive: interactive,
                      spanMeters: interactive ? 600_000 : 420_000)
             if player.frames.isEmpty && !player.failed { ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity) }
-            if player.failed { Text("Radar imagery is unavailable right now.").font(.system(size: 14)).foregroundStyle(.white.opacity(0.8)).padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.35)) }
+            if player.failed {
+                VStack(spacing: 10) {
+                    Text("Radar imagery is unavailable right now.").font(.system(size: 14)).foregroundStyle(.white.opacity(0.85))
+                    Button("Try again") { Task { await player.load(region) } }.buttonStyle(.glass)
+                }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.35))
+            }
             if let d = player.date(player.index) {
                 Text(Fmt.stamp(d, snap.timeZone)).font(.system(size: 12, weight: .semibold)).monospacedDigit()
                     .padding(.horizontal, 10).padding(.vertical, 5).background(.black.opacity(0.5), in: Capsule()).padding(10)

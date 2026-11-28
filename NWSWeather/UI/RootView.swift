@@ -25,6 +25,7 @@ struct RootView: View {
                 FXFrontLayer(engine: model.fx)
                 toast
             }
+            .background(ShakeDetector { model.fx.shake(); UIImpactFeedbackGenerator(style: .medium).impactOccurred() }.frame(width: 1, height: 1))
             .onAppear { model.fx.topInset = geo.safeAreaInsets.top + 56 }
             .onChange(of: geo.safeAreaInsets.top) { _, v in model.fx.topInset = v + 56 }
         }
@@ -57,6 +58,10 @@ struct RootView: View {
                 }
             }
             Task { await model.refreshUserCoord() }
+            if let d = UserDefaults.standard.object(forKey: "shakeAt") as? Double {
+                let delay: Duration = .seconds(d)
+                Task { try? await Task.sleep(for: delay); model.fx.shake() }
+            }
             while !Task.isCancelled {                      // keep sun position + age labels fresh; auto-refresh
                 try? await Task.sleep(for: .seconds(60)); model.now = Date()
                 if let s = model.selectedSnapshot, Date().timeIntervalSince(s.fetchedAt) > 600 { model.refreshSelected(force: false) }
@@ -99,8 +104,10 @@ struct RootView: View {
                 GlassEffectContainer(spacing: 10) {
                     HStack(spacing: 10) {
                         Button { model.refreshSelected() } label: {
-                            Image(systemName: "arrow.clockwise").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
-                                .rotationEffect(.degrees(model.loading.contains(place.id) ? 360 : 0)).animation(model.loading.contains(place.id) ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: model.loading.contains(place.id))
+                            Group {
+                                if model.loading.contains(place.id) { ProgressView().controlSize(.small).tint(.white) }
+                                else { Image(systemName: "arrow.clockwise").font(.system(size: 17, weight: .semibold)) }
+                            }.frame(width: 44, height: 44)
                         }.buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Refresh").accessibilityIdentifier("btn.refresh")
                         Button { sheet = .settings } label: { Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
                             .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Settings and simulator").accessibilityIdentifier("btn.settings")
@@ -126,7 +133,7 @@ struct RootView: View {
         }
         .padding(.horizontal, 14).frame(height: 44)
         .glassEffect(.regular, in: .capsule)
-        .fxSurface("pill", radius: 22, pinned: true)
+        .fxSurface("pill", radius: 22, pinned: true, enabled: scrolled)
         .opacity(scrolled ? 1 : 0).offset(y: scrolled ? 0 : -12).scaleEffect(scrolled ? 1 : 0.9)
         .accessibilityHidden(!scrolled).accessibilityIdentifier("pill")
     }
