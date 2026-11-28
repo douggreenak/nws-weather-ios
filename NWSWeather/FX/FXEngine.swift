@@ -158,9 +158,13 @@ final class FXEngine {
     private var refSnow = 0.0, refWet = 0.0
     /// Only tiles of the place being shown accumulate (surface ids start with the place's short id). Empty = all.
     var activePrefix = ""
+    func pileProfile(_ id: String) -> [Double]? { states[id]?.snow }
     func wetness(_ id: String) -> Double? { states[id]?.wet }
     func averagePile(_ id: String) -> Double? { states[id].map { $0.snow.reduce(0, +) / Double(max(1, $0.cols)) } }
-    private var snowCap: Double { 5 + 8 * clamp(cur.snow * 1.3) }
+    /// Tallest a pile gets: low and lumpy, never a flat slab filling the gap between cards.
+    private var snowCap: Double { 3.2 + 4.3 * clamp(cur.snow * 1.3) }
+    /// How tall column `i` may get: neighbouring columns differ a lot, so the top stays uneven even when full.
+    private func columnCap(_ st: Surf, _ i: Int) -> Double { snowCap * (0.45 + 0.55 * clamp((st.noise[i] - 0.6) / 0.5)) }
     private func meltRate() -> Double { (cur.rain * 0.9 + (cur.snow < 0.05 ? 0.12 : 0) + (cur.day > 0.5 && cur.snow < 0.05 ? 0.1 : 0)) * (speed > 1 ? speed * 0.5 : 1) * (1 - cur.cold) }
     /// Advances the reference with the same rates the per-tile simulation uses.
     private func updateReference(_ dt: Double) {
@@ -168,7 +172,7 @@ final class FXEngine {
         if snowK > 0.02 { refSnow += snowK * max(1, speed * 0.6) * speed * (cur.rain < 0.3 ? 1 : 0.3) * 0.0613 * dt }
         let melt = meltRate() * dt
         if melt > 0, refSnow > 0 { let d = min(refSnow, melt); refSnow -= d; refWet = min(1, refWet + d * 0.08) }
-        refSnow = min(refSnow, snowCap * 0.85)
+        refSnow = min(refSnow, snowCap * 0.7)
         if rainK > 0.02 { refWet = min(1, refWet + 15.3 * pow(rainK, 1.15) * (0.004 + cur.rain * 0.004) * dt) }
         refWet = max(0, refWet - dt * (cur.rain > 0.05 ? 0.004 : 0.035))
     }
@@ -268,10 +272,10 @@ final class FXEngine {
         if old == nil {   // first time this tile exists: it has been snowing/raining on it all along
             for i in 0..<cols {
                 let x = Double(s.rect.minX) + (Double(i) + 0.5) / Double(cols) * Double(s.rect.width)
-                st.snow[i] = min(snowCap * (0.8 + 0.2 * st.noise[i]) * env(s, x), refSnow * st.noise[i])
+                st.snow[i] = min(columnCap(st, i) * env(s, x), refSnow * st.noise[i])
             }
             st.wet = refWet
-            let nb = Int(refWet * Double(min(22, max(6, Double(s.rect.width * s.rect.height) / 1500))) * 0.6)
+            let nb = Int(refWet * Double(min(14, max(5, Double(s.rect.width * s.rect.height) / 2400))) * 0.6)
             for _ in 0..<nb { addBead(st, Double(s.rect.width), Double(s.rect.height)) }
         }
         states[s.id] = st
@@ -289,13 +293,14 @@ final class FXEngine {
     }
     private func addSnow(_ s: FXSurface, _ st: Surf, x: Double, amount: Double) {
         let i0 = (x - s.rect.minX) / s.rect.width * Double(st.cols)
-        let maxH = 5 + 8 * clamp(cur.snow * 1.3)
         for d in -2...2 {
             let i = Int(i0.rounded()) + d
             guard i >= 0, i < st.cols else { continue }
             let g = exp(-Double(d * d) / 2.2)
-            let cap = maxH * (0.8 + 0.2 * st.noise[i]) * env(s, s.rect.minX + (Double(i) + 0.5) / Double(st.cols) * s.rect.width)
-            st.snow[i] = min(cap, st.snow[i] + amount * g * speed)
+            let cap = columnCap(st, i) * env(s, s.rect.minX + (Double(i) + 0.5) / Double(st.cols) * s.rect.width)
+            let room = max(0, cap - st.snow[i])
+            // growth slows as a column fills (the pile levels off gradually), so it stays lumpy rather than ending up flat
+            st.snow[i] += min(room, amount * g * speed * (0.25 + 0.75 * (cap > 0 ? room / cap : 0)))
         }
     }
     private func relax(_ st: Surf) {
@@ -379,7 +384,7 @@ final class FXEngine {
                 for _ in 0..<Int(n) {
                     if isOff {   // no one is looking: the drop just lands
                         st.wet = min(1, st.wet + 0.004 + cur.rain * 0.004)
-                        if Double.random(in: 0...1) < 0.5, st.beads.count < Int(min(22, max(6, w * h / 1500))) { addBead(st, w, h) }
+                        if Double.random(in: 0...1) < 0.5, st.beads.count < Int(min(14, max(5, w * h / 2400))) { addBead(st, w, h) }
                         continue
                     }
                     let x = Double.random(in: (s.rect.minX + s.radius * 0.6)...(s.rect.maxX - s.radius * 0.6))
@@ -413,13 +418,16 @@ final class FXEngine {
                 let f = clamp((abs(tiltS) - 0.1) * 1.2) * dt * 5
                 let order = dir > 0 ? Array((0..<(st.cols - 1)).reversed()) : Array(1..<st.cols)
                 for i in order {
-                    let m = st.snow[i] * min(0.5, f * (0.55 + 0.45 * st.noise[i]))
-                    st.snow[i] -= m; st.snow[i + dir] += m
+                    let j = i + dir
+                    let edgeZone = dir > 0 ? j >= st.cols - 3 : j <= 2      // the last columns spill over the corner instead of filling up
+                    let xj = Double(s.rect.minX) + (Double(j) + 0.5) / Double(st.cols) * w
+                    let room = edgeZone ? Double.infinity : max(0, columnCap(st, j) * env(s, xj) - st.snow[j])
+                    let m = min(room, st.snow[i] * min(0.5, f * (0.55 + 0.45 * st.noise[i])))
+                    st.snow[i] -= m; st.snow[j] += m
                 }
-                let maxH = 5 + 8 * clamp(cur.snow * 1.3)
                 for i in (dir > 0 ? [st.cols - 1, st.cols - 2, st.cols - 3] : [0, 1, 2]) {
                     let x = Double(s.rect.minX) + (Double(i) + 0.5) / Double(st.cols) * w
-                    let cap = maxH * 0.9 * env(s, x)
+                    let cap = columnCap(st, i) * env(s, x)
                     if st.snow[i] > cap { st.spillAcc += st.snow[i] - cap; st.spillX = x; st.snow[i] = cap }
                 }
                 if st.spillAcc > 2.4, isOff { st.spillAcc = 0 }
@@ -433,9 +441,15 @@ final class FXEngine {
 
             // ---- water on the glass (all in the card's own coordinates)
             let gy = max(0.15, 1 - 0.6 * tiltS * tiltS)
-            let maxBeads = Int(min(22, max(6, w * h / 1500)))
+            let freezing = cur.cold > 0.02          // below freezing the water just freezes where it is: nothing runs and nothing hangs
+            if freezing {
+                for q in st.runners { st.beads.append(.init(x: q.x, y: q.y, r: min(q.r, 2.2), crit: 9)) }
+                st.runners.removeAll(); st.streaks.removeAll()
+                for k in st.drips.indices { st.drips[k].size = 0 }
+            }
+            let maxBeads = Int(min(14, max(5, w * h / 2400)))
             if st.wet > 0.12, st.beads.count < maxBeads / 2, Double.random(in: 0...1) < dt * st.wet * 1.5 { addBead(st, w, h) }
-            let grow = (cur.rain * 0.12 + st.wet * 0.1) * dt
+            let grow = (cur.rain * 0.09 + st.wet * 0.07) * dt
             let dry = cur.rain < 0.05 && st.wet < 0.05
             var bi = 0
             while bi < st.beads.count {
@@ -459,7 +473,7 @@ final class FXEngine {
             bi = 0
             while bi < st.beads.count {   // heavy enough to overcome the surface tension: it lets go and runs
                 let b = st.beads[bi]
-                if b.r >= b.crit {
+                if b.r >= b.crit, !freezing {
                     st.runners.append(.init(x: b.x, y: b.y, r: b.r, pause: 0, runFor: .random(in: 0.3...0.9), wob: .random(in: 0...6.3)))
                     st.beads.remove(at: bi)
                 } else { bi += 1 }
@@ -469,7 +483,7 @@ final class FXEngine {
                 var q = st.runners[i]
                 if q.pause > 0 { q.pause -= dt; q.v *= pow(0.002, dt) }
                 else {
-                    q.v += (9 * q.r * q.r + 10 - q.v) * min(1, dt * 7)           // heavier drops run faster
+                    q.v += (6 * q.r * q.r + 8 - q.v) * min(1, dt * 7)           // heavier drops run faster
                     q.run += dt
                     if q.run > q.runFor { q.pause = .random(in: 0.25...1.3); q.run = 0; q.runFor = .random(in: 0.3...0.9) }
                 }
@@ -520,7 +534,7 @@ final class FXEngine {
             for k in 0..<st.drips.count {
                 if abs(tiltS) > 0.05 { st.drips[k].u = min(0.97, max(0.03, st.drips[k].u + tiltS * dt * 0.05)) }
                 let atLow = (tiltS > 0.2 && st.drips[k].u > 0.9) || (tiltS < -0.2 && st.drips[k].u < 0.1)
-                if st.wet > 0.06, cur.cold < 0.5 {
+                if st.wet > 0.06, !freezing {
                     st.drips[k].size += dt * (st.wet * st.drips[k].rate * 0.25 + (atLow ? abs(tiltS) * 0.12 : 0))
                     if st.drips[k].size >= 1 {
                         let g = Self.dripShape(1)
@@ -528,7 +542,7 @@ final class FXEngine {
                         st.drips[k].size = .random(in: 0.06...0.16)
                         st.wet = max(0, st.wet - 0.012)
                     }
-                } else { st.drips[k].size = max(0, st.drips[k].size - dt * 0.12) }
+                } else { st.drips[k].size = max(0, st.drips[k].size - dt * (freezing ? 1 : 0.12)) }
             }
 
             // ---- splashes that landed on this card
@@ -558,7 +572,7 @@ final class FXEngine {
                 if p.y >= ty {
                     splashOn(s, p.x, ty, 1)
                     let st = state(for: s); st.wet = min(1, st.wet + 0.004 + cur.rain * 0.004)
-                    if Double.random(in: 0...1) < 0.5, st.beads.count < Int(min(22, max(6, Double(s.rect.width * s.rect.height) / 1500))) { addBead(st, Double(s.rect.width), Double(s.rect.height)) }
+                    if Double.random(in: 0...1) < 0.5, st.beads.count < Int(min(14, max(5, Double(s.rect.width * s.rect.height) / 2400))) { addBead(st, Double(s.rect.width), Double(s.rect.height)) }
                     landers.remove(at: i); continue
                 }
             } else {   // snow builds up slowly (minutes, not seconds); the Settings time-lapse speeds it up
@@ -642,7 +656,7 @@ final class FXEngine {
         if st.ripples.count < 16 { st.ripples.append(.init(x: lx, y: ly + 1, l: 0.35)) }
     }
     private func addBead(_ st: Surf, _ w: Double, _ h: Double) {
-        st.beads.append(.init(x: .random(in: 8...max(9, w - 8)), y: .random(in: 10...max(11, h - 12)), r: .random(in: 0.6...1.3), crit: .random(in: 2.5...3.4)))
+        st.beads.append(.init(x: .random(in: 8...max(9, w - 8)), y: .random(in: 10...max(11, h - 12)), r: .random(in: 0.5...1.0), crit: .random(in: 2.1...2.7)))
     }
     private var gAcc: (x: Double, y: Double) = (0, 1900)
     /// Shape of a drop hanging from an edge: bulb radius, total length below the edge and how far the neck has thinned (0…1).
@@ -855,7 +869,7 @@ final class FXEngine {
         // wet streaks left by running drops, fading as they dry
         for sk in st.streaks where sk.pts.count > 1 {
             var p = Path(); p.addLines(sk.pts.map { CGPoint(x: $0.x + o, y: $0.y + o) })
-            ctx.stroke(p, with: .color(.white.opacity(0.1 * clamp(1 - sk.age / 5))), style: StrokeStyle(lineWidth: max(0.7, sk.w), lineCap: .round, lineJoin: .round))
+            ctx.stroke(p, with: .color(.white.opacity(0.06 * clamp(1 - sk.age / 5))), style: StrokeStyle(lineWidth: max(0.7, sk.w), lineCap: .round, lineJoin: .round))
         }
         // drops sitting on the glass: one path each for body, rim, highlight and the bright lower caustic
         if !st.beads.isEmpty {
@@ -869,17 +883,17 @@ final class FXEngine {
                 caustic.move(to: CGPoint(x: x + cos(0.35) * r * 0.68, y: y - r * 0.1 + sin(0.35) * r * 0.68))
                 caustic.addArc(center: CGPoint(x: x, y: y - r * 0.1), radius: r * 0.68, startAngle: .degrees(20), endAngle: .degrees(160), clockwise: false)
             }
-            ctx.fill(body, with: .color(Color(red: 0.8, green: 0.9, blue: 1).opacity(0.17)))
-            ctx.stroke(rim, with: .color(.black.opacity(0.18)), lineWidth: 1.4)
-            ctx.stroke(rim, with: .color(.white.opacity(0.5)), lineWidth: 0.6)
-            ctx.stroke(caustic, with: .color(.white.opacity(0.55)), style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
-            ctx.fill(glint, with: .color(.white.opacity(0.95)))
+            ctx.fill(body, with: .color(Color(red: 0.8, green: 0.9, blue: 1).opacity(0.1)))
+            ctx.stroke(rim, with: .color(.black.opacity(0.08)), lineWidth: 1.1)
+            ctx.stroke(rim, with: .color(.white.opacity(0.28)), lineWidth: 0.5)
+            ctx.stroke(caustic, with: .color(.white.opacity(0.3)), style: StrokeStyle(lineWidth: 0.7, lineCap: .round))
+            ctx.fill(glint, with: .color(.white.opacity(0.7)))
         }
         // drops running down: a trail that thins out behind a round head with a short tapering tail
         for q in st.runners {
             let n = q.trail.count
             if n > 2 {
-                for (lo, hi, a, wk) in [(0, n / 3, 0.05, 0.3), (n / 3, 2 * n / 3, 0.09, 0.42), (2 * n / 3, n, 0.15, 0.55)] where hi - lo > 1 {
+                for (lo, hi, a, wk) in [(0, n / 3, 0.025, 0.25), (n / 3, 2 * n / 3, 0.05, 0.35), (2 * n / 3, n, 0.085, 0.45)] where hi - lo > 1 {
                     var tp = Path(); tp.addLines(q.trail[lo..<hi].map { CGPoint(x: $0.x + o, y: $0.y + o) })
                     ctx.stroke(tp, with: .color(.white.opacity(a)), style: StrokeStyle(lineWidth: max(0.7, q.r * wk), lineCap: .round, lineJoin: .round))
                 }
@@ -891,17 +905,17 @@ final class FXEngine {
             for k in 1...10 { let a = Double(k) / 10 * .pi; p.addLine(to: CGPoint(x: x + cos(a) * r, y: y + sin(a) * r * 1.05)) }
             p.addQuadCurve(to: CGPoint(x: x, y: y - r - tail), control: CGPoint(x: x - r * 0.85, y: y - r * 1.1))
             p.closeSubpath()
-            ctx.fill(p, with: .color(Color(red: 0.8, green: 0.9, blue: 1).opacity(0.2)))
-            ctx.stroke(p, with: .color(.black.opacity(0.16)), lineWidth: 1.3)
-            ctx.stroke(p, with: .color(.white.opacity(0.6)), lineWidth: 0.6)
+            ctx.fill(p, with: .color(Color(red: 0.8, green: 0.9, blue: 1).opacity(0.12)))
+            ctx.stroke(p, with: .color(.black.opacity(0.07)), lineWidth: 1.1)
+            ctx.stroke(p, with: .color(.white.opacity(0.32)), lineWidth: 0.5)
             let gr = max(0.45, r * 0.24)
-            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.4 - gr, y: y - r * 0.2 - gr, width: gr * 2, height: gr * 1.8)), with: .color(.white.opacity(0.95)))
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.4 - gr, y: y - r * 0.2 - gr, width: gr * 2, height: gr * 1.8)), with: .color(.white.opacity(0.7)))
             var cc = Path(); cc.addArc(center: CGPoint(x: x, y: y), radius: r * 0.7, startAngle: .degrees(25), endAngle: .degrees(155), clockwise: false)
-            ctx.stroke(cc, with: .color(.white.opacity(0.5)), style: StrokeStyle(lineWidth: 0.8, lineCap: .round))
+            ctx.stroke(cc, with: .color(.white.opacity(0.3)), style: StrokeStyle(lineWidth: 0.7, lineCap: .round))
         }
 
         let bottom = Double(s.rect.maxY)
-        if st.wet > 0.1 {   // a thin glossy film of water along the lower edge
+        if st.wet > 0.1, cur.cold <= 0.02 {   // a thin glossy film of water along the lower edge
             var film = Path(); film.move(to: CGPoint(x: Double(s.rect.minX + s.radius), y: bottom - 0.6)); film.addLine(to: CGPoint(x: Double(s.rect.maxX - s.radius), y: bottom - 0.6))
             ctx.stroke(film, with: .color(.white.opacity(min(0.3, st.wet * 0.5))), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
         }

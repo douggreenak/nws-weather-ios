@@ -34,6 +34,18 @@ final class NWSWeatherUITests: XCTestCase {
         for _ in 0..<5 { app.swipeDown(velocity: .fast) }
     }
 
+    func testSwipingOverTheChartScrollsThePage() {
+        waitForForecast()
+        let chart = app.descendants(matching: .any)["chart.view"]
+        var n = 0
+        while !(chart.exists && chart.isHittable) && n < 8 { app.swipeUp(); n += 1 }
+        XCTAssertTrue(chart.isHittable, "the 48-hour chart should be on screen")
+        let before = chart.frame.minY
+        let start = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -220)))
+        XCTAssertLessThan(chart.frame.minY, before - 80, "a swipe that starts on the chart must scroll the page")
+    }
+
     func testDayRowExpands() {
         waitForForecast()
         app.swipeUp()

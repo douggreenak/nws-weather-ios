@@ -282,7 +282,7 @@ final class NWSWeatherTests: XCTestCase {
         let e = makeEngine(.snow); e.speed = 20
         _ = sim(e, seconds: 30, from: Date())
         XCTAssertGreaterThan(e.stats.maxPile, 4, "snow should visibly pile up")
-        XCTAssertLessThanOrEqual(e.stats.maxPile, 14, "pile height is capped")
+        XCTAssertLessThanOrEqual(e.stats.maxPile, 8, "pile height is capped low")
         XCTAssertEqual(e.stats.surfaces, 2)
     }
     func testSnowMeltsWhenItStops() {
@@ -371,6 +371,14 @@ final class NWSWeatherTests: XCTestCase {
         XCTAssertGreaterThan(most, first, "clumps split into smaller ones as they fall")
         t = sim(e, seconds: 4, from: t)
         XCTAssertEqual(e.stats.falling, 0, "everything lands or leaves the screen")
+    }
+    func testFullPileIsLowAndLumpyNotFlat() {
+        let e = makeEngine(.snow); e.speed = 20
+        _ = sim(e, seconds: 120, from: Date())
+        let p = e.pileProfile("a") ?? []
+        let mid = Array(p[(p.count / 4)..<(3 * p.count / 4)])
+        XCTAssertLessThanOrEqual(mid.max() ?? 99, 8)
+        XCTAssertGreaterThan((mid.max() ?? 0) - (mid.min() ?? 0), 1.5, "the top of a full pile is still uneven")
     }
     func testThunderFlashes() {
         let e = makeEngine(.thunder); _ = sim(e, seconds: 40, from: Date())
