@@ -20,7 +20,7 @@ off them — all simulated live.
 | ![Locations](docs/screenshots/s09.png) **Multiple locations** | ![Wind](docs/screenshots/s10.png) **Wind detail** | ![Discussion](docs/screenshots/s11.png) **Forecast discussion** |
 | ![Daily](docs/screenshots/s12.png) **8-day forecast** | | |
 
-The app icon is an iOS 26 Icon Composer icon (`NWSWeather/AppIcon.icon`): flat sun and cloud layers that the system renders as Liquid Glass, including its dark and tinted looks.
+The app icon is an iOS 26 Icon Composer icon (`NWSWeather/AppIcon.icon`): a flat snowflake layer that the system renders as Liquid Glass, including its dark and tinted looks.
 
 ## Features
 
@@ -88,7 +88,7 @@ NWSWeather/
   UI/      RootView (pager, top bar, pill), LocationPage, Cards, Tiles, Details (sheets + charts), Radar, Sheets, Shake
   Resources/places.csv   bundled US places
 Fixtures/  captured real NWS responses used by tests
-Tools/     make_icon_layers.swift (generates the icon's sun and cloud layers)
+Tools/     make_icon_layers.swift (generates the snowflake layer)
 ```
 
 Cards register their frames with the engine through a SwiftUI preference (`fxSurface`). The engine extrapolates by

@@ -3,33 +3,32 @@ import ImageIO
 import UniformTypeIdentifiers
 import Foundation
 
-// Layer art for the iOS 26 Icon Composer icon (NWSWeather/AppIcon.icon). The layers are flat, opaque shapes: the system
-// itself adds the Liquid Glass (specular edges, translucency, depth, dark and tinted looks).
-let N = 1024, S = Double(N)
+// Layer art for the iOS 26 Icon Composer icon (NWSWeather/AppIcon.icon): a six-armed snowflake drawn as one flat white shape.
+// The system itself adds the Liquid Glass (specular edges, translucency, depth, and the dark and tinted looks).
+let N = 1024
 let cs = CGColorSpaceCreateDeviceRGB()
-func col(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1) -> CGColor { CGColor(red: r, green: g, blue: b, alpha: a) }
-func grad(_ cols: [CGColor]) -> CGGradient { CGGradient(colorsSpace: cs, colors: cols as CFArray, locations: nil)! }
-func save(_ ctx: CGContext, _ path: String) {
-    let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)!
-    CGImageDestinationAddImage(d, ctx.makeImage()!, nil); CGImageDestinationFinalize(d)
+let ctx = CGContext(data: nil, width: N, height: N, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+let c = CGPoint(x: 512, y: 512)
+ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+ctx.setLineCap(.round); ctx.setLineJoin(.round)
+
+func line(_ a: CGPoint, _ b: CGPoint, _ w: CGFloat) { ctx.setLineWidth(w); ctx.move(to: a); ctx.addLine(to: b); ctx.strokePath() }
+func pt(_ origin: CGPoint, _ deg: Double, _ len: Double) -> CGPoint { CGPoint(x: origin.x + len * cos(deg * .pi / 180), y: origin.y + len * sin(deg * .pi / 180)) }
+
+let arm = 395.0
+for k in 0..<6 {
+    let a = 90.0 + Double(k) * 60
+    line(c, pt(c, a, arm), 46)                                   // main arm
+    for (t, len, w) in [(0.38, 150.0, 38.0), (0.66, 105.0, 34.0)] { // two pairs of branches
+        let o = pt(c, a, arm * t)
+        line(o, pt(o, a + 55, len), CGFloat(w)); line(o, pt(o, a - 55, len), CGFloat(w))
+    }
 }
-func newCtx() -> CGContext { CGContext(data: nil, width: N, height: N, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)! }
+// centre: a small hexagonal ring joins the arms
+ctx.setLineWidth(34)
+let hex = (0..<6).map { pt(c, 90 + Double($0) * 60 + 30, 82) }
+ctx.move(to: hex[0]); for p in hex.dropFirst() { ctx.addLine(to: p) }; ctx.closePath(); ctx.strokePath()
 
 let out = CommandLine.arguments[1]
-
-// Sun
-do {
-    let ctx = newCtx(), c = CGPoint(x: 400, y: 640), R = 215.0
-    ctx.addEllipse(in: CGRect(x: c.x - R, y: c.y - R, width: 2 * R, height: 2 * R)); ctx.clip()
-    ctx.drawRadialGradient(grad([col(1.0, 0.95, 0.55), col(1.0, 0.70, 0.12)]), startCenter: CGPoint(x: c.x - R * 0.25, y: c.y + R * 0.35), startRadius: 0, endCenter: c, endRadius: R * 1.25, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-    save(ctx, out + "/sun.png")
-}
-// Cloud
-do {
-    let ctx = newCtx()
-    ctx.setFillColor(col(1, 1, 1))
-    func e(_ x: Double, _ y: Double, _ r: Double) { ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)) }
-    ctx.addPath(CGPath(roundedRect: CGRect(x: 215, y: 215, width: 650, height: 255), cornerWidth: 127, cornerHeight: 127, transform: nil)); ctx.fillPath()
-    e(345, 395, 122); e(540, 480, 190); e(735, 400, 125)
-    save(ctx, out + "/cloud.png")
-}
+let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: out + "/snowflake.png") as CFURL, UTType.png.identifier as CFString, 1, nil)!
+CGImageDestinationAddImage(d, ctx.makeImage()!, nil); CGImageDestinationFinalize(d)
