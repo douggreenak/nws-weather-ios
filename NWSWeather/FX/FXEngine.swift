@@ -58,7 +58,7 @@ final class FXEngine {
     private var far: [Far] = []
     private struct Flake { var x: Double; var y: Double; var v: Double; var r: Double; var p: Double; var a: Double }
     private var flakes: [Flake] = []
-    private struct Cloud { var x: Double; var y: Double; var w: Double; var v: Double; var a: Double; var blobs: [(Double, Double, Double)] }
+    private struct Cloud { var x: Double; var y: Double; var w: Double; var v: Double; var a: Double; var sprite: Int }
     private var clouds: [Cloud] = []
     private struct Star { var x: Double; var y: Double; var r: Double; var p: Double; var s: Double }
     private var stars: [Star] = []
@@ -295,15 +295,10 @@ final class FXEngine {
     }
 
     // MARK: Back layer drawing
-    /// A cumulus-style cluster: big puffs in the middle, smaller toward the edges, all resting on a flat base.
     private func newCloud(initial: Bool) -> Cloud {
-        let n = 7 + Int.random(in: 0...3)
-        let blobs = (0..<n).map { i -> (Double, Double, Double) in
-            let u = Double(i) / Double(n - 1) - 0.5                    // -0.5…0.5 across the cloud
-            let r = (0.30 - abs(u) * 0.34) * .random(in: 0.8...1.15)   // taller in the middle
-            return (u * .random(in: 0.85...1.0), -r * 0.55 + .random(in: -0.03...0.03), max(0.08, r))
-        }
-        return Cloud(x: initial ? .random(in: -0.2...1.2) : -0.4, y: .random(in: 0.04...0.42), w: .random(in: 200...380), v: .random(in: 0.004...0.011), a: 0, blobs: blobs)
+        let sprite = Int.random(in: 0..<CloudSprites.images.count)
+        let flat = sprite >= CloudSprites.cumulusCount
+        return Cloud(x: initial ? .random(in: -0.2...1.2) : -0.45, y: .random(in: flat ? 0.1...0.5 : 0.03...0.38), w: .random(in: flat ? 300...460 : 220...380), v: .random(in: 0.004...0.011), a: 0, sprite: sprite)
     }
 
     func drawBack(_ ctx: inout GraphicsContext, size: CGSize, date: Date) {
@@ -366,20 +361,14 @@ final class FXEngine {
             clouds[i] = cl
             if cl.a < 0.01 { continue }
             let sc = max(1, W / 500), alpha = cl.a * 0.66 * (1 - c.fog * 0.3)
-            let baseY = cl.y * H * 0.8
-            let light = Color(red: tone.0, green: tone.1, blue: tone.2)
-            let shade = Color(red: tone.0 * 0.62, green: tone.1 * 0.66, blue: tone.2 * 0.78)
-            // soft shadowed underside
-            let bw = cl.w * sc * 0.95, bh = cl.w * sc * 0.16
-            ctx.fill(Path(ellipseIn: CGRect(x: cl.x * W - bw / 2, y: baseY - bh * 0.35, width: bw, height: bh)),
-                     with: .radialGradient(Gradient(colors: [shade.opacity(0.55 * alpha), shade.opacity(0)]), center: CGPoint(x: cl.x * W, y: baseY + bh * 0.15), startRadius: 0, endRadius: bw / 2))
-            for b in cl.blobs {
-                let cx = cl.x * W + b.0 * cl.w * sc, r = b.2 * cl.w * sc, cy = baseY + b.1 * cl.w * sc
-                let rect = CGRect(x: cx - r, y: cy - r * 0.82, width: r * 2, height: r * 1.64)   // slightly flattened puffs
-                ctx.fill(Path(ellipseIn: rect),
-                         with: .radialGradient(Gradient(stops: [.init(color: light.opacity(0.95 * alpha), location: 0), .init(color: light.opacity(0.7 * alpha), location: 0.5),
-                                                                .init(color: shade.opacity(0.25 * alpha), location: 0.85), .init(color: shade.opacity(0), location: 1)]),
-                                               center: CGPoint(x: cx - r * 0.1, y: cy - r * 0.4), startRadius: 0, endRadius: r * 1.05))
+            let sprite = CloudSprites.images[cl.sprite]
+            let w = cl.w * sc * 1.5, h = w * Double(sprite.height) / Double(sprite.width)
+            let col = Color(red: tone.0, green: tone.1, blue: tone.2)
+            let img = ctx.resolve(Image(decorative: sprite, scale: 1))
+            ctx.drawLayer { l in
+                l.opacity = min(1, alpha * 1.25)
+                l.addFilter(.colorMultiply(col))
+                l.draw(img, in: CGRect(x: cl.x * W - w / 2, y: cl.y * H * 0.8 - h * 0.78, width: w, height: h))
             }
         }
         stats.clouds = want
@@ -537,3 +526,71 @@ final class FXEngine {
 
 @inline(__always) func clamp(_ v: Double, _ a: Double = 0, _ b: Double = 1) -> Double { max(a, min(b, v)) }
 @inline(__always) func smooth(_ t: Double) -> Double { t * t * (3 - 2 * t) }
+
+
+// MARK: - Pre-rendered cloud sprites
+
+/// Soft, realistic cloud sprites rendered once with Core Graphics: dozens of low-alpha puffs layered over a dome-shaped
+/// envelope, brighter on top and shaded underneath, with a feathered flat base. Greyscale + alpha so they can be tinted per sky.
+enum CloudSprites {
+    static let cumulusCount = 4
+    static let images: [CGImage] = (0..<cumulusCount).map { _ in render(flat: false) } + (0..<2).map { _ in render(flat: true) }
+
+    private static func render(flat: Bool) -> CGImage {
+        let W = 720, H = flat ? 260 : 420
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.translateBy(x: 0, y: CGFloat(H)); ctx.scaleBy(x: 1, y: -1)           // y down
+        let base = Double(H) * (flat ? 0.78 : 0.86)
+        let top = Double(H) * (flat ? 0.34 : 0.06)
+        let span = base - top
+        // dome envelope with a couple of random towers
+        let towers = (0..<(flat ? 2 : 3)).map { _ in (x: Double.random(in: 0.25...0.75), h: Double.random(in: 0.55...1.0), w: Double.random(in: 0.12...0.2)) }
+        func height(_ u: Double) -> Double {
+            let dome = pow(max(0, sin(u * .pi)), flat ? 0.9 : 0.75) * (flat ? 0.45 : 0.55)
+            let t = towers.map { $0.h * exp(-pow((u - $0.x) / $0.w, 2)) * (flat ? 0.5 : 1) }.max() ?? 0
+            return min(1, dome + t * 0.5) * span
+        }
+        func puff(_ cx: Double, _ cy: Double, _ r: Double, _ lightness: Double, _ a: Double) {
+            let g = CGGradient(colorsSpace: cs, colors: [CGColor(red: lightness, green: lightness, blue: min(1, lightness + 0.03), alpha: a),
+                                                         CGColor(red: lightness, green: lightness, blue: min(1, lightness + 0.03), alpha: a * 0.92),
+                                                         CGColor(red: lightness, green: lightness, blue: min(1, lightness + 0.03), alpha: 0)] as CFArray, locations: [0, 0.62, 1])!
+            ctx.saveGState()
+            ctx.translateBy(x: cx, y: cy); ctx.scaleBy(x: 1, y: flat ? 0.55 : 0.85)
+            ctx.drawRadialGradient(g, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: r, options: [])
+            ctx.restoreGState()
+        }
+        // 1) body: many soft puffs, bottom-up so tops land on top
+        let n = flat ? 60 : 85
+        var puffs: [(Double, Double, Double)] = []
+        for _ in 0..<n {
+            let u = Double.random(in: 0.06...0.94), hh = height(u)
+            let y = base - Double.random(in: 0...1) * hh
+            let r = Double.random(in: 0.07...0.17) * Double(W) * (flat ? 0.7 : 0.62) * (0.5 + 0.8 * (hh / span))
+            puffs.append((u * Double(W), y, r))
+        }
+        for p in puffs.sorted(by: { $0.1 > $1.1 }) {
+            let t = max(0, min(1, (base - p.1) / span))                           // 0 at the base … 1 at the top
+            puff(p.0, p.1, p.2, 0.62 + 0.38 * pow(t, 0.8), 0.55)
+        }
+        // 2) bright highlights on the sunlit upper edges
+        for p in puffs where (base - p.1) / span > 0.45 {
+            puff(p.0 - p.2 * 0.15, p.1 - p.2 * 0.3, p.2 * 0.55, 1.0, 0.5)
+        }
+        // 2b) shaded belly: darken toward the base so each cloud has volume
+        ctx.setBlendMode(.sourceAtop)
+        let belly = CGGradient(colorsSpace: cs, colors: [CGColor(gray: 0.35, alpha: 0), CGColor(red: 0.42, green: 0.46, blue: 0.58, alpha: 0.75)] as CFArray, locations: [0, 1])!
+        ctx.drawLinearGradient(belly, start: CGPoint(x: 0, y: base - span * 0.55), end: CGPoint(x: 0, y: base), options: [.drawsAfterEndLocation])
+        ctx.setBlendMode(.normal)
+        // 3) feathered flat base: erase below the base line with a soft ramp
+        ctx.setBlendMode(.destinationOut)
+        let ramp = CGGradient(colorsSpace: cs, colors: [CGColor(gray: 0, alpha: 0), CGColor(gray: 0, alpha: 1)] as CFArray, locations: [0, 1])!
+        ctx.drawLinearGradient(ramp, start: CGPoint(x: 0, y: base - Double(H) * 0.07), end: CGPoint(x: 0, y: base + Double(H) * 0.025), options: [.drawsAfterEndLocation])
+        // 4) feather the left/right ends
+        for (x0, x1) in [(0.0, 0.16), (1.0, 0.84)] {
+            let side = CGGradient(colorsSpace: cs, colors: [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)] as CFArray, locations: [0, 1])!
+            ctx.drawLinearGradient(side, start: CGPoint(x: x0 * Double(W), y: 0), end: CGPoint(x: x1 * Double(W), y: 0), options: [])
+        }
+        return ctx.makeImage()!
+    }
+}
