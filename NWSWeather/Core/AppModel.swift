@@ -34,8 +34,11 @@ final class AppModel {
     var now = Date()
 
     // Simulator
-    var sim: SimScenario?
-    var simTime: SimTime = .auto
+    // Simulator choices belong to one place each, so previewing a blizzard in one location never leaks into another.
+    var simByPlace: [UUID: SimScenario] = [:]
+    var simTimeByPlace: [UUID: SimTime] = [:]
+    var sim: SimScenario? { get { simByPlace[selectedID] } set { simByPlace[selectedID] = newValue } }
+    var simTime: SimTime { get { simTimeByPlace[selectedID] ?? .auto } set { simTimeByPlace[selectedID] = newValue } }
     var timelapse: Double = 1
 
     let fx = FXEngine()
@@ -169,11 +172,11 @@ final class AppModel {
     func sky(for place: Place) -> SkyState {
         let snap = snapshots[place.id]
         let date = now
-        let alt = simTime.altitude ?? Astro.sunAltitude(date, lat: place.lat, lon: place.lon)
+        let alt = (simTimeByPlace[place.id] ?? .auto).altitude ?? Astro.sunAltitude(date, lat: place.lat, lon: place.lon)
         var wx = snap?.current.wx ?? WX(sky: 0.5)
         var windX = 0.0
         if let deg = snap?.current.windDeg, let mph = snap?.current.windMph { windX = -sin(deg * .pi / 180) * min(1, mph / 25) }
-        if let sim { wx = WX.scenario(sim); if windX == 0 { windX = 0.35 } }
+        if let sim = simByPlace[place.id] { wx = WX.scenario(sim); if windX == 0 { windX = 0.35 } }
         let temp = snap?.current.tempF ?? 50     // the temperature shown on screen, so icicles only appear when it is actually freezing
         return SkyState(wx: wx, altitude: alt, windX: windX, tempF: temp)
     }

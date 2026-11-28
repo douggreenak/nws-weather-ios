@@ -37,7 +37,10 @@ struct RootView: View {
         .onChange(of: sky, initial: true) { _, s in model.fx.apply(s) }
         .onChange(of: model.effects, initial: true) { _, m in model.fx.mode = m }
         .onChange(of: model.timelapse, initial: true) { _, v in model.fx.speed = v }
-        .onChange(of: model.selectedID) { _, id in withAnimation(.snappy) { pageID = id }; Task { await model.load(model.selectedPlace) } }
+        
+        .onChange(of: model.selectedID) { _, id in
+            model.fx.switchPlace(model.sky(for: model.selectedPlace))
+            withAnimation(.snappy) { pageID = id }; Task { await model.load(model.selectedPlace) } }
         .onChange(of: pageID) { _, id in if let id, id != model.selectedID { model.selectedID = id } }
         .onChange(of: scenePhase) { _, p in if p == .active { model.loadAllStale() } }
         .task {
@@ -135,7 +138,7 @@ struct RootView: View {
         }
         .padding(.horizontal, 14).frame(height: 44)
         .glassEffect(.regular, in: .capsule)
-        .fxSurface("pill", radius: 22, pinned: true, enabled: scrolled)
+        .fxSurface("pill.\(place.id.uuidString.prefix(8))", radius: 22, pinned: true, enabled: scrolled)
         .opacity(scrolled ? 1 : 0).offset(y: scrolled ? 0 : -12).scaleEffect(scrolled ? 1 : 0.9)
         .accessibilityHidden(!scrolled).accessibilityIdentifier("pill")
     }

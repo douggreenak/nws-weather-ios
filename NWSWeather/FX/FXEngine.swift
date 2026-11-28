@@ -48,6 +48,14 @@ final class FXEngine {
                 day: smooth(clamp((s.altitude + 2) / 10)), night: clamp((-s.altitude - 4) / 8), cold: s.tempF < 32 ? clamp((32 - s.tempF) / 8 + 0.15) : 0)
     }
     func snap() { cur = tgt }
+    /// Switching locations: each place has its own weather, so nothing from the previous one may carry over — the new
+    /// conditions take effect immediately and every particle in flight is dropped. (Piles/drips live per card, and the
+    /// cards are per place, so they are already separate.)
+    func switchPlace(_ s: SkyState) {
+        apply(s); cur = tgt
+        landers.removeAll(); drops.removeAll(); sparks.removeAll(); ripples.removeAll(); chunks.removeAll(); dust.removeAll()
+        flash = 0; nextBolt = t + 6
+    }
 
     // Simulation state
     private var last: Date?

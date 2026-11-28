@@ -207,6 +207,15 @@ final class NWSWeatherTests: XCTestCase {
         _ = sim(e, seconds: 20, from: t)
         XCTAssertGreaterThan(e.stats.maxPile, 2, "snow keeps collecting after a shake")
     }
+    func testSwitchingPlaceDropsPreviousWeather() {
+        let e = makeEngine(.blizzard); e.speed = 5
+        let t = sim(e, seconds: 5, from: Date())
+        XCTAssertGreaterThan(e.stats.landers, 0)
+        e.switchPlace(SkyState(wx: WX.scenario(.clear), altitude: 40, windX: 0))
+        _ = sim(e, seconds: 0.017, from: t)
+        XCTAssertEqual(e.stats.landers, 0, "particles from the previous place are gone")
+        XCTAssertEqual(e.stats.falling, 0)
+    }
     func testHiddenSurfaceIsNotRegistered() {
         // The compact pill is only a surface while it is visible (no ghost snow pile on a view that does not exist).
         let e = FXEngine()
