@@ -1,0 +1,157 @@
+import SwiftUI
+import Observation
+
+enum EffectsMode: String, CaseIterable, Identifiable { case full = "Full", reduced = "Reduced", off = "Off"; var id: String { rawValue } }
+enum SimTime: String, CaseIterable, Identifiable {
+    case auto = "Live", day = "Day", dusk = "Dusk", night = "Night"; var id: String { rawValue }
+    var altitude: Double? { switch self { case .auto: nil; case .day: 45; case .dusk: 1; case .night: -30 } }
+}
+
+/// What the sky/effects layer needs to know right now.
+struct SkyState: Equatable {
+    var wx: WX
+    var altitude: Double
+    var windX: Double      // -1...1 horizontal lean of precipitation
+    var isDay: Bool { altitude > -1 }
+}
+
+@MainActor @Observable
+final class AppModel {
+    // Persistent
+    var places: [Place] { didSet { savePlaces() } }
+    var selectedID: UUID
+    var units = Units() { didSet { UserDefaults.standard.set(units.temp.rawValue, forKey: "unit.temp"); UserDefaults.standard.set(units.system.rawValue, forKey: "unit.system") } }
+    var effects: EffectsMode { didSet { UserDefaults.standard.set(effects.rawValue, forKey: "effects") } }
+
+    // Runtime
+    var snapshots: [UUID: WeatherSnapshot] = [:]
+    var loading: Set<UUID> = []
+    var errors: [UUID: String] = [:]
+    var quick: [UUID: (tempF: Double, wx: WX, isDay: Bool)] = [:]
+    var history: [UUID: [ObsPoint]] = [:]
+    var toastText: String?
+    var now = Date()
+
+    // Simulator
+    var sim: SimScenario?
+    var simTime: SimTime = .auto
+    var timelapse: Double = 1
+
+    let fx = FXEngine()
+    private let location = LocationService()
+    private let client = NWSClient.shared
+
+    init() {
+        let d = UserDefaults.standard
+        var list: [Place] = []
+        if let data = d.data(forKey: "places"), let p = try? JSONDecoder().decode([Place].self, from: data) { list = p }
+        // Test/demo hook: -demoPlace "Anchorage"
+        if let demo = d.string(forKey: "demoPlace"), let c = Cities.all.first(where: { $0.name == demo }) { list = [c] }
+        if list.isEmpty { list = [Cities.all.first(where: { $0.name == "Chicago" })!] }
+        // Demo hook: -demoPlaces "Anchorage,Seattle,Miami" -demoSelect Seattle
+        if let names = d.string(forKey: "demoPlaces") {
+            let l = names.split(separator: ",").compactMap { n in Cities.all.first { $0.name == n.trimmingCharacters(in: .whitespaces) } }
+            if !l.isEmpty { list = l }
+        }
+        places = list
+        selectedID = list.first(where: { $0.name == d.string(forKey: "demoSelect") })?.id ?? list[0].id
+        effects = EffectsMode(rawValue: d.string(forKey: "effectsMode") ?? d.string(forKey: "effects") ?? "") ?? (UIAccessibility.isReduceMotionEnabled ? .reduced : .full)
+
+        var u = Units()
+        if let raw = d.string(forKey: "unit.temp"), let t = TempUnit(rawValue: raw) { u.temp = t }
+        if let raw = d.string(forKey: "unit.system"), let s = UnitSystem(rawValue: raw) { u.system = s }
+        units = u
+        if let s = d.string(forKey: "sim"), let sc = SimScenario(rawValue: s) { sim = sc }
+        if let t = d.string(forKey: "simTime"), let st = SimTime(rawValue: t) { simTime = st }
+        let tl = d.double(forKey: "timelapse"); if tl > 0 { timelapse = tl }
+    }
+
+    var selectedIndex: Int { places.firstIndex { $0.id == selectedID } ?? 0 }
+    var selectedPlace: Place { places[selectedIndex] }
+    var selectedSnapshot: WeatherSnapshot? { snapshots[selectedID] }
+
+    private func savePlaces() {
+        if let d = try? JSONEncoder().encode(places) { UserDefaults.standard.set(d, forKey: "places") }
+    }
+
+    // MARK: Loading
+
+    func load(_ place: Place, force: Bool = false) async {
+        if loading.contains(place.id) { return }
+        if !force, let s = snapshots[place.id], Date().timeIntervalSince(s.fetchedAt) < 300 { return }
+        loading.insert(place.id); errors[place.id] = nil
+        defer { loading.remove(place.id) }
+        do {
+            if force { await client.clearCache() }
+            let snap = try await client.loadSnapshot(lat: place.lat, lon: place.lon)
+            snapshots[place.id] = snap
+            now = Date()
+            // A GPS place takes the NWS-reported nearest city as its name.
+            if place.isCurrentLocation, let i = places.firstIndex(where: { $0.id == place.id }), !snap.city.isEmpty {
+                places[i].name = snap.city; places[i].state = snap.state
+            }
+        } catch is CancellationError {
+        } catch {
+            errors[place.id] = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    func refreshSelected(force: Bool = true) { let p = selectedPlace; Task { await load(p, force: force) } }
+    func loadAllStale() { for p in places { Task { await load(p) } } }
+
+    func loadHistory(for place: Place) async -> [ObsPoint] {
+        guard let id = snapshots[place.id]?.current.stationId else { return [] }
+        let h = await client.loadHistory(stationId: id)
+        history[place.id] = h
+        return h
+    }
+
+    func loadQuick(_ place: Place) async {
+        if let s = snapshots[place.id] { quick[place.id] = (s.current.tempF, s.current.wx, Astro.sunAltitude(Date(), lat: place.lat, lon: place.lon) > -1); return }
+        if let q = await client.quickLook(lat: place.lat, lon: place.lon) { quick[place.id] = q }
+    }
+
+    // MARK: Places
+
+    func select(_ p: Place) { selectedID = p.id }
+
+    func add(_ p: Place) {
+        if let existing = places.first(where: { abs($0.lat - p.lat) < 0.02 && abs($0.lon - p.lon) < 0.02 }) { selectedID = existing.id; return }
+        places.append(p); selectedID = p.id
+    }
+
+    func remove(_ p: Place) {
+        guard places.count > 1, let i = places.firstIndex(of: p) else { toast("Keep at least one location"); return }
+        places.remove(at: i)
+        snapshots[p.id] = nil
+        if selectedID == p.id { selectedID = places[min(i, places.count - 1)].id }
+    }
+
+    func useMyLocation() async {
+        do {
+            let loc = try await location.requestOnce()
+            var p = Place(name: "My Location", state: "", lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, isCurrentLocation: true)
+            if let i = places.firstIndex(where: { $0.isCurrentLocation }) { p.id = places[i].id; places[i] = p } else { places.insert(p, at: 0) }
+            selectedID = p.id
+            await load(p, force: true)
+        } catch { toast((error as? LocalizedError)?.errorDescription ?? "Couldn't get your location.") }
+    }
+
+    func toast(_ s: String) {
+        toastText = s
+        Task { try? await Task.sleep(for: .seconds(3)); if toastText == s { toastText = nil } }
+    }
+
+    // MARK: Sky state
+
+    func sky(for place: Place) -> SkyState {
+        let snap = snapshots[place.id]
+        let date = now
+        let alt = simTime.altitude ?? Astro.sunAltitude(date, lat: place.lat, lon: place.lon)
+        var wx = snap?.current.wx ?? WX(sky: 0.5)
+        var windX = 0.0
+        if let deg = snap?.current.windDeg, let mph = snap?.current.windMph { windX = -sin(deg * .pi / 180) * min(1, mph / 25) }
+        if let sim { wx = WX.scenario(sim); if windX == 0 { windX = 0.35 } }
+        return SkyState(wx: wx, altitude: alt, windX: windX)
+    }
+}

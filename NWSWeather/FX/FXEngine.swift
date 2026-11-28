@@ -1,0 +1,529 @@
+import SwiftUI
+
+/// Weather effects simulation + renderer.
+///  * back layer  (behind the UI): sun/moon glow, stars, clouds, fog, haze, distant precipitation, lightning bolts
+///  * front layer (above the UI) : precipitation that lands on the glass tiles, snow that piles up on them,
+///    splashes, water beads running down the glass and drips falling off tile bottoms, lightning flash.
+struct FXSurface: Equatable { var id: String; var rect: CGRect; var radius: CGFloat; var pinned = false }
+
+private struct P { // eased parameters
+    var sky = 0.5, rain = 0.0, snow = 0.0, ice = 0.0, fog = 0.0, haze = 0.0, wind = 0.0, windX = 0.0, thunder = 0.0, day = 1.0, night = 0.0
+}
+
+private final class Surf {
+    var cols = 0
+    var snow: [Double] = []
+    var noise: [Double] = []
+    var wet = 0.0
+    struct Drip { var u: Double; var size: Double; var rate: Double }
+    var drips: [Drip] = []
+    struct Runner { var x: Double; var y: Double; var r: Double; var v = 0.0; var pause: Double; var run = 0.0; var runFor: Double; var trail: [CGPoint] = [] }
+    var runners: [Runner] = []
+    var width = 0.0
+}
+
+final class FXEngine {
+    // Configuration
+    var mode: EffectsMode = .full
+    var speed = 1.0                       // time-lapse multiplier for accumulation
+    var surfaces: [String: FXSurface] = [:]
+    var topInset: CGFloat = 70
+    var overlayOffset: CGPoint = .zero    // difference between global and canvas origin
+    var seed: UInt64 = 1
+
+    // Targets (set from SkyState)
+    private var cur = P(), tgt = P()
+    func apply(_ s: SkyState) {
+        let w = s.wx
+        tgt = P(sky: w.sky, rain: w.rain, snow: w.snow, ice: w.ice, fog: w.fog, haze: w.haze, wind: w.wind, windX: s.windX,
+                thunder: w.thunder ? 1 : 0,
+                day: smooth(clamp((s.altitude + 2) / 10)), night: clamp((-s.altitude - 4) / 8))
+    }
+    func snap() { cur = tgt }
+
+    // Simulation state
+    private var last: Date?
+    private var t = 0.0
+    private var size = CGSize(width: 390, height: 844)
+    private var states: [String: Surf] = [:]
+    private struct Lander { var x: Double; var y: Double; var v: Double; var rain: Bool; var r: Double; var p: Double; var id: String; var tx: Double }
+    private var landers: [Lander] = []
+    private struct Drop { var x: Double; var y: Double; var v: Double; var r: Double; var from: String }
+    private var drops: [Drop] = []
+    private struct Spark { var x: Double; var y: Double; var vx: Double; var vy: Double; var r: Double; var l: Double; var L: Double }
+    private var sparks: [Spark] = []
+    private struct Ripple { var x: Double; var y: Double; var l: Double }
+    private var ripples: [Ripple] = []
+    private struct Far { var x: Double; var y: Double; var v: Double; var l: Double; var a: Double }
+    private var far: [Far] = []
+    private struct Flake { var x: Double; var y: Double; var v: Double; var r: Double; var p: Double; var a: Double }
+    private var flakes: [Flake] = []
+    private struct Cloud { var x: Double; var y: Double; var w: Double; var v: Double; var a: Double; var blobs: [(Double, Double, Double)] }
+    private var clouds: [Cloud] = []
+    private struct Star { var x: Double; var y: Double; var r: Double; var p: Double; var s: Double }
+    private var stars: [Star] = []
+    private struct Fog { var x: Double; var y: Double; var s: Double; var v: Double }
+    private var fogs: [Fog] = []
+    private var flash = 0.0, nextBolt = 5.0
+    private var bolt: (age: Double, paths: [([CGPoint], Double)])?
+    private var shoot: (x: Double, y: Double, l: Double)?, nextShoot = 8.0
+
+    // Statistics for tests/diagnostics
+    private(set) var stats = Stats()
+    struct Stats { var surfaces = 0, maxPile = 0.0, hanging = 0, falling = 0, runners = 0, flashes = 0, landers = 0, clouds = 0 }
+
+    init() {
+        for _ in 0..<150 { stars.append(Star(x: .random(in: 0...1), y: .random(in: 0...0.75), r: .random(in: 0.4...1.5), p: .random(in: 0...6.28), s: .random(in: 0.6...2.2))) }
+        for _ in 0..<10 { clouds.append(newCloud(initial: true)) }
+        for _ in 0..<6 { fogs.append(Fog(x: .random(in: 0...1), y: .random(in: 0.1...0.95), s: .random(in: 0.55...1.1), v: .random(in: 0.004...0.012) * (Bool.random() ? 1 : -1))) }
+    }
+
+    func resetSurfaces() { states.removeAll(); landers.removeAll(); drops.removeAll(); sparks.removeAll() }
+    /// Test hook: immediately lay down `amount` points of snow on every known surface.
+    func prefillSnow(_ amount: Double) { for (_, s) in states { for i in 0..<s.snow.count { s.snow[i] = amount * s.noise[i] } } }
+
+    // MARK: Step (idempotent per timestamp, so both canvases can call it)
+    func step(_ date: Date, size: CGSize) {
+        self.size = size
+        if let l = last, date <= l { return }
+        let dt = min(0.05, date.timeIntervalSince(last ?? date.addingTimeInterval(-0.016))); last = date; t += dt
+        let k = min(1, dt * 1.2)
+        func e(_ a: inout Double, _ b: Double) { a += (b - a) * k }
+        e(&cur.sky, tgt.sky); e(&cur.rain, tgt.rain); e(&cur.snow, tgt.snow); e(&cur.ice, tgt.ice); e(&cur.fog, tgt.fog); e(&cur.haze, tgt.haze)
+        e(&cur.wind, tgt.wind); e(&cur.windX, tgt.windX); e(&cur.thunder, tgt.thunder); e(&cur.day, tgt.day); e(&cur.night, tgt.night)
+        guard mode != .off else { return }
+        simulateFront(dt)
+    }
+
+    private var red: Double { mode == .reduced ? 0.35 : 1 }
+    private var slant: Double { cur.windX * 180 + cur.wind * 40 * (cur.windX < 0 ? -1 : 1) }
+
+    // MARK: Surfaces
+    private func visibleSurfaces() -> [FXSurface] {
+        surfaces.values.filter { s in
+            let r = s.rect
+            return r.width >= 60 && r.height >= 30 && r.maxY > -40 && r.minY < size.height + 40 && r.maxX > 0 && r.minX < size.width
+                && (s.pinned || r.minY > topInset)
+        }
+    }
+    private func state(for s: FXSurface) -> Surf {
+        let cols = max(8, Int(ceil(s.rect.width / 4)))
+        if let st = states[s.id], st.cols == cols { st.width = s.rect.width; return st }
+        let st = Surf(); let old = states[s.id]
+        st.cols = cols; st.width = s.rect.width
+        st.snow = Array(repeating: 0, count: cols)
+        var n = Double.random(in: 0...6)
+        st.noise = (0..<cols).map { _ in n += .random(in: -0.4...0.4); return 0.8 + sin(n) * 0.2 + .random(in: 0...0.1) }
+        if let o = old { st.wet = o.wet; for i in 0..<cols { st.snow[i] = o.snow[min(o.cols - 1, Int(Double(i) / Double(cols) * Double(o.cols)))] } }
+        let nd = max(2, Int((s.rect.width - s.radius * 2) / 78))
+        st.drips = (0..<nd).map { i in Surf.Drip(u: (Double(i) + 0.25 + .random(in: 0...0.5)) / Double(nd), size: .random(in: 0...0.4), rate: .random(in: 0.5...1.5)) }
+        states[s.id] = st
+        return st
+    }
+    private func edgeY(_ s: FXSurface, _ x: Double) -> Double {
+        let dx = min(x - s.rect.minX, s.rect.maxX - x), r = Double(s.radius)
+        if dx >= r { return s.rect.minY }
+        let k = r - max(0, dx)
+        return s.rect.minY + r - (max(0, r * r - k * k)).squareRoot()
+    }
+    private func env(_ s: FXSurface, _ x: Double) -> Double {
+        let dx = min(x - s.rect.minX, s.rect.maxX - x)
+        return smooth(clamp(dx / (Double(s.radius) * 1.1)))
+    }
+    private func addSnow(_ s: FXSurface, _ st: Surf, x: Double, amount: Double) {
+        let i0 = (x - s.rect.minX) / s.rect.width * Double(st.cols)
+        let maxH = 5 + 8 * clamp(cur.snow * 1.3)
+        for d in -4...4 {
+            let i = Int(i0.rounded()) + d
+            guard i >= 0, i < st.cols else { continue }
+            let g = exp(-Double(d * d) / 6)
+            let cap = maxH * st.noise[i] * env(s, s.rect.minX + (Double(i) + 0.5) / Double(st.cols) * s.rect.width)
+            st.snow[i] = min(cap, st.snow[i] + amount * g * speed)
+        }
+    }
+    private func relax(_ st: Surf) {
+        let lim = 1.15
+        for _ in 0..<2 { for i in 0..<(st.cols - 1) {
+            let d = st.snow[i] - st.snow[i + 1]
+            if d > lim { let m = (d - lim) * 0.25; st.snow[i] -= m; st.snow[i + 1] += m }
+            else if d < -lim { let m = (-d - lim) * 0.25; st.snow[i] += m; st.snow[i + 1] -= m }
+        } }
+    }
+
+    // MARK: Front simulation
+    private func simulateFront(_ dt: Double) {
+        let S = visibleSurfaces()
+        stats.surfaces = S.count
+        let byID = Dictionary(S.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let rainK = cur.rain * red, snowK = cur.snow * red
+        var maxPile = 0.0, hanging = 0, runnersN = 0
+
+        for s in S {
+            let st = state(for: s)
+            if rainK > 0.02 {
+                var n = Double(s.rect.width) / 100 * 9 * pow(rainK, 1.15) * dt
+                n = n.rounded(.down) + (Double.random(in: 0...1) < n.truncatingRemainder(dividingBy: 1) ? 1 : 0)
+                for _ in 0..<Int(n) {
+                    let x = Double.random(in: (s.rect.minX + s.radius * 0.6)...(s.rect.maxX - s.radius * 0.6))
+                    landers.append(Lander(x: x - slant * 0.12, y: edgeY(s, x) - .random(in: 30...110), v: .random(in: 760...980), rain: true, r: 0, p: 0, id: s.id, tx: x))
+                }
+            }
+            if snowK > 0.02 {
+                var n = Double(s.rect.width) / 100 * 5.5 * snowK * dt * max(1, speed * 0.6)
+                n = n.rounded(.down) + (Double.random(in: 0...1) < n.truncatingRemainder(dividingBy: 1) ? 1 : 0)
+                for _ in 0..<Int(n) {
+                    let x = Double.random(in: (s.rect.minX + s.radius * 0.7)...(s.rect.maxX - s.radius * 0.7))
+                    landers.append(Lander(x: x - slant * 0.15, y: edgeY(s, x) - .random(in: 20...64), v: .random(in: 55...105), rain: false, r: .random(in: 1.2...2.8), p: .random(in: 0...6.3), id: s.id, tx: x))
+                }
+            }
+            // melt: rain, and a slow thaw once snowfall stops
+            let melt = (cur.rain * 0.9 + (cur.snow < 0.05 ? 0.12 : 0) + (cur.day > 0.5 && cur.snow < 0.05 ? 0.1 : 0)) * dt * (speed > 1 ? speed * 0.5 : 1)
+            if melt > 0 { for i in 0..<st.cols where st.snow[i] > 0 { st.snow[i] = max(0, st.snow[i] - melt * (0.6 + st.noise[i] * 0.4)) } }
+            relax(st)
+            st.wet = max(0, st.wet - dt * (cur.rain > 0.05 ? 0.004 : 0.035))
+            // hanging drips detach and fall
+            let bottom = Double(s.rect.maxY)
+            for i in 0..<st.drips.count {
+                if st.wet > 0.06 {
+                    st.drips[i].size += dt * st.wet * st.drips[i].rate * 0.33
+                    if st.drips[i].size >= 1 {
+                        st.drips[i].size = .random(in: 0.05...0.2)
+                        drops.append(Drop(x: Double(s.rect.minX + s.radius) + st.drips[i].u * Double(s.rect.width - s.radius * 2), y: bottom + 5, v: 20, r: .random(in: 1.9...3.1), from: s.id))
+                        st.wet = max(0, st.wet - 0.012)
+                    }
+                } else { st.drips[i].size = max(0, st.drips[i].size - dt * 0.12) }
+            }
+            // beads of water running down the face
+            if st.wet > 0.2, st.runners.count < 7, Double.random(in: 0...1) < dt * st.wet * Double(s.rect.width) / 140 {
+                st.runners.append(.init(x: .random(in: Double(s.rect.minX + s.radius)...Double(s.rect.maxX - s.radius)), y: Double(s.rect.minY) + .random(in: 2...Double(s.rect.height) * 0.45), r: .random(in: 1.1...2.4), pause: .random(in: 0...0.6), runFor: .random(in: 0.25...0.7)))
+            }
+            var i = 0
+            while i < st.runners.count {
+                var q = st.runners[i]
+                if q.pause > 0 { q.pause -= dt; q.v *= 0.9 }
+                else { q.v = min(120, q.v + 320 * dt); q.run += dt; if q.run > q.runFor { q.pause = .random(in: 0.3...1.4); q.run = 0; q.runFor = .random(in: 0.25...0.7) } }
+                q.y += q.v * dt; q.x += sin(q.y * 0.08) * dt * 6
+                q.trail.append(CGPoint(x: q.x, y: q.y)); if q.trail.count > 24 { q.trail.removeFirst() }
+                if q.y >= bottom - 1 {
+                    var best = 0, bd = Double.infinity
+                    for (j, d) in st.drips.enumerated() { let dx = abs(Double(s.rect.minX + s.radius) + d.u * Double(s.rect.width - s.radius * 2) - q.x); if dx < bd { bd = dx; best = j } }
+                    if !st.drips.isEmpty { st.drips[best].size += 0.45 * q.r / 2 }
+                    st.runners.remove(at: i); continue
+                }
+                st.runners[i] = q; i += 1
+            }
+            runnersN += st.runners.count
+            for j in 0..<st.cols { maxPile = max(maxPile, st.snow[j]) }
+            hanging += st.drips.filter { $0.size >= 0.08 }.count
+        }
+
+        // landers
+        var i = 0
+        while i < landers.count {
+            var p = landers[i]
+            guard let s = byID[p.id] else { landers.remove(at: i); continue }
+            let ty = edgeY(s, p.tx)
+            if p.rain {
+                p.y += p.v * dt; p.x += slant * dt * 0.9
+                if p.y >= ty {
+                    splash(p.x, ty, 1)
+                    let st = state(for: s); st.wet = min(1, st.wet + 0.004 + cur.rain * 0.004)
+                    landers.remove(at: i); continue
+                }
+            } else {
+                p.y += p.v * dt; p.p += dt * 2.2; p.x += (sin(p.p) * 14 + slant * 0.25) * dt
+                if p.y >= ty - 1 {
+                    if cur.rain < 0.3 || Double.random(in: 0...1) < 0.3 { addSnow(s, state(for: s), x: min(max(p.x, Double(s.rect.minX + s.radius * 0.7)), Double(s.rect.maxX - s.radius * 0.7)), amount: p.r * 0.5 + 0.2) }
+                    landers.remove(at: i); continue
+                }
+            }
+            landers[i] = p; i += 1
+        }
+        if landers.count > 1800 { landers.removeFirst(300) }
+
+        // falling drips
+        i = 0
+        while i < drops.count {
+            var d = drops[i]; let py = d.y
+            d.v += 1900 * dt; d.y += d.v * dt
+            var hit: FXSurface?
+            for s in S where s.id != d.from {
+                let ty = edgeY(s, d.x)
+                if d.x > Double(s.rect.minX + s.radius * 0.5), d.x < Double(s.rect.maxX - s.radius * 0.5), py < ty, d.y >= ty { hit = s; break }
+            }
+            if let h = hit { splash(d.x, edgeY(h, d.x), 1.4); let st = state(for: h); st.wet = min(1, st.wet + 0.03); drops.remove(at: i); continue }
+            if d.y > Double(size.height) + 20 { drops.remove(at: i); continue }
+            drops[i] = d; i += 1
+        }
+        // sparks & ripples
+        i = 0
+        while i < sparks.count { sparks[i].l -= dt; if sparks[i].l <= 0 { sparks.remove(at: i); continue }; sparks[i].vy += 900 * dt; sparks[i].x += sparks[i].vx * dt; sparks[i].y += sparks[i].vy * dt; i += 1 }
+        i = 0
+        while i < ripples.count { ripples[i].l -= dt; if ripples[i].l <= 0 { ripples.remove(at: i) } else { i += 1 } }
+
+        // lightning scheduling
+        if cur.thunder > 0.3, red == 1 {
+            nextBolt -= dt
+            if nextBolt < 0 { nextBolt = .random(in: 5...13); strike() }
+        }
+        if flash > 0.01 { flash *= pow(0.0009, dt) }
+        if var b = bolt { b.age += dt; bolt = b.age > 0.55 ? nil : b }
+
+        stats.maxPile = maxPile; stats.hanging = hanging; stats.falling = drops.count; stats.runners = runnersN; stats.landers = landers.count
+    }
+
+    private func splash(_ x: Double, _ y: Double, _ k: Double) {
+        if sparks.count > 500 { return }
+        for _ in 0..<(2 + Int(Double.random(in: 0...2) * k)) {
+            sparks.append(Spark(x: x, y: y, vx: .random(in: -70...70), vy: -.random(in: 70...170) * k, r: .random(in: 0.6...1.3), l: .random(in: 0.22...0.4), L: 0.4))
+        }
+        if ripples.count < 120 { ripples.append(Ripple(x: x, y: y + 1, l: 0.35)) }
+    }
+
+    private func strike() {
+        var paths: [([CGPoint], Double)] = []
+        func make(_ x0: Double, _ y0: Double, _ ang: Double, _ len: Double, _ w: Double, _ depth: Int) {
+            var x = x0, y = y0; var pts = [CGPoint(x: x, y: y)]; let n = 14
+            for _ in 0..<n {
+                x += sin(ang) * len / Double(n) + .random(in: -14...14); y += cos(ang) * len / Double(n); pts.append(CGPoint(x: x, y: y))
+                if depth < 2, Double.random(in: 0...1) < 0.12 { make(x, y, ang + .random(in: -0.9...0.9), len * .random(in: 0.25...0.5), w * 0.55, depth + 1) }
+            }
+            paths.append((pts, w))
+        }
+        make(.random(in: 0.15...0.85) * Double(size.width), -10, .random(in: -0.25...0.25), Double(size.height) * .random(in: 0.4...0.65), 2.6, 0)
+        bolt = (0, paths); flash = 1; stats.flashes += 1
+    }
+
+    // MARK: Back layer drawing
+    private func newCloud(initial: Bool) -> Cloud {
+        let n = 6 + Int.random(in: 0...3)
+        let blobs = (0..<n).map { i -> (Double, Double, Double) in
+            let u = Double(i) / Double(n - 1) - 0.5
+            return (u * .random(in: 0.8...1.0), .random(in: -0.12...0.1) + abs(u) * 0.25, .random(in: 0.2...0.38))
+        }
+        return Cloud(x: initial ? .random(in: -0.2...1.2) : -0.35, y: .random(in: 0.02...0.5), w: .random(in: 150...320), v: .random(in: 0.004...0.012), a: 0, blobs: blobs)
+    }
+
+    func drawBack(_ ctx: inout GraphicsContext, size: CGSize, date: Date) {
+        step(date, size: size)
+        guard mode != .off else { return }
+        let W = Double(size.width), H = Double(size.height), c = cur
+        let dt = 1.0 / 60
+        let dark = clamp(c.rain * 0.6 + c.snow * 0.3 + c.thunder * 0.5 + (c.sky > 0.85 ? 0.25 : 0))
+        let clearness = 1 - c.sky * 0.85 - c.fog * 0.4
+
+        if c.day > 0.05, clearness > 0.05 {
+            let a = c.day * clearness, sx = W * 0.78, sy = H * 0.12 + sin(t * 0.2) * 3
+            let glow = Path(CGRect(x: 0, y: 0, width: W, height: H))
+            ctx.fill(glow, with: .radialGradient(Gradient(stops: [
+                .init(color: Color(red: 1, green: 0.97, blue: 0.84).opacity(0.55 * a), location: 0),
+                .init(color: Color(red: 1, green: 0.93, blue: 0.67).opacity(0.28 * a), location: 0.12),
+                .init(color: Color(red: 1, green: 0.86, blue: 0.59).opacity(0.07 * a), location: 0.5),
+                .init(color: .clear, location: 1)]), center: CGPoint(x: sx, y: sy), startRadius: 0, endRadius: max(W, H) * 0.6))
+            ctx.drawLayer { l in
+                l.addFilter(.shadow(color: Color(red: 1, green: 0.94, blue: 0.7).opacity(0.9), radius: 28))
+                l.fill(Path(ellipseIn: CGRect(x: sx - 34, y: sy - 34, width: 68, height: 68)), with: .color(Color(red: 1, green: 1, blue: 0.94).opacity(0.85 * a)))
+            }
+            for (f, r, al) in [(0.25, 26.0, 0.06), (0.45, 16.0, 0.05), (0.7, 40.0, 0.04)] {
+                let x = sx + (W * 0.18 - sx) * f, y = sy + (H * 0.75 - sy) * f
+                ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(al * a)))
+            }
+        }
+        if c.night > 0.05, clearness > 0.05 {
+            let a = c.night * clearness
+            for s in stars {
+                let tw = 0.55 + 0.45 * sin(t * s.s + s.p)
+                ctx.fill(Path(ellipseIn: CGRect(x: s.x * W - s.r, y: s.y * H - s.r, width: s.r * 2, height: s.r * 2)), with: .color(.white.opacity(a * tw * (s.y > 0.5 ? 0.6 : 1))))
+            }
+            let mx = W * 0.2, my = H * 0.13
+            ctx.fill(Path(CGRect(x: 0, y: 0, width: W, height: 320)), with: .radialGradient(Gradient(colors: [Color(red: 0.86, green: 0.9, blue: 1).opacity(0.3 * a), .clear]), center: CGPoint(x: mx, y: my), startRadius: 0, endRadius: 160))
+            ctx.drawLayer { l in
+                l.addFilter(.shadow(color: Color(red: 0.78, green: 0.84, blue: 1).opacity(0.8), radius: 16))
+                l.fill(Path(ellipseIn: CGRect(x: mx - 20, y: my - 20, width: 40, height: 40)), with: .color(Color(red: 0.96, green: 0.97, blue: 1).opacity(0.9 * a)))
+            }
+            if red == 1, a > 0.5 {
+                if shoot == nil { nextShoot -= dt; if nextShoot < 0 { shoot = (.random(in: 0.2...0.9) * W, .random(in: 0.02...0.3) * H, 0); nextShoot = .random(in: 10...25) } }
+                if var s = shoot {
+                    s.l += dt * 1.6; let x1 = s.x - s.l * 420, y1 = s.y + s.l * 200, al = sin(clamp(s.l) * .pi)
+                    var p = Path(); p.move(to: CGPoint(x: x1, y: y1)); p.addLine(to: CGPoint(x: x1 + 99, y: y1 - 47))
+                    ctx.stroke(p, with: .linearGradient(Gradient(colors: [.white.opacity(0), .white.opacity(al * 0.9)]), startPoint: CGPoint(x: x1, y: y1), endPoint: CGPoint(x: x1 + 99, y: y1 - 47)), lineWidth: 1.6)
+                    shoot = s.l > 1 ? nil : s
+                }
+            }
+        }
+        // clouds
+        let want = Int((clamp(c.sky) * Double(clouds.count)).rounded())
+        let night = c.night > 0.5
+        let tone: (Double, Double, Double) = night ? (0.55 - dark * 0.3, 0.62 - dark * 0.33, 0.78 - dark * 0.4) : (1 - dark * 0.55, 1 - dark * 0.5, 1 - dark * 0.42)
+        for i in 0..<clouds.count {
+            var cl = clouds[i]
+            let target = i < want ? 0.55 + 0.4 * clamp(c.sky) : 0
+            cl.a += (target - cl.a) * min(1, dt * 0.8)
+            cl.x += dt * cl.v * (1 + c.wind * 3 + abs(c.windX) * 1.5) * (c.windX < 0 ? -1 : 1)
+            if cl.x > 1.3 { cl.x = -0.35 }; if cl.x < -0.4 { cl.x = 1.3 }
+            clouds[i] = cl
+            if cl.a < 0.01 { continue }
+            let sc = max(1, W / 500), alpha = cl.a * 0.8 * (1 - c.fog * 0.3)
+            for b in cl.blobs {
+                let cx = cl.x * W + b.0 * cl.w * sc, cy = cl.y * H * 0.8 + b.1 * cl.w * sc * 0.6, r = b.2 * cl.w * sc * 0.62
+                let col = Color(red: tone.0, green: tone.1, blue: tone.2)
+                ctx.fill(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)),
+                         with: .radialGradient(Gradient(stops: [.init(color: col.opacity(0.9 * alpha), location: 0), .init(color: col.opacity(0.42 * alpha), location: 0.55), .init(color: col.opacity(0), location: 1)]),
+                                               center: CGPoint(x: cx, y: cy - r * 0.2), startRadius: r * 0.1, endRadius: r))
+            }
+        }
+        stats.clouds = want
+        // fog + haze
+        if c.fog > 0.02 || c.haze > 0.02 {
+            for i in 0..<fogs.count {
+                fogs[i].x += fogs[i].v * dt; if fogs[i].x > 1.4 { fogs[i].x = -0.4 }; if fogs[i].x < -0.4 { fogs[i].x = 1.4 }
+                let r = max(W, H) * 0.55 * fogs[i].s, cx = fogs[i].x * W, cy = fogs[i].y * H
+                let col = night ? Color(red: 0.59, green: 0.65, blue: 0.75) : Color(red: 0.92, green: 0.94, blue: 0.96)
+                var l = ctx
+                l.translateBy(x: cx, y: cy); l.scaleBy(x: 1.8, y: 0.6); l.translateBy(x: -cx, y: -cy)
+                l.fill(Path(CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)), with: .radialGradient(Gradient(colors: [col.opacity(0.5 * c.fog), col.opacity(0)]), center: CGPoint(x: cx, y: cy), startRadius: 0, endRadius: r))
+            }
+            if c.haze > 0.02 { ctx.fill(Path(CGRect(x: 0, y: 0, width: W, height: H)), with: .color(Color(red: 0.82, green: 0.72, blue: 0.59).opacity(c.haze * 0.22))) }
+        }
+        // distant precipitation (seen through the blur of the glass)
+        let wantRain = Int(c.rain * 150 * (W / 1200 + 0.5) * red), wantSnow = Int(c.snow * 170 * (W / 1200 + 0.5) * red)
+        let sl = slant
+        while far.count < wantRain { far.append(Far(x: .random(in: -100...(W + 100)), y: .random(in: -50...H), v: .random(in: 700...1100), l: .random(in: 10...22), a: .random(in: 0.12...0.32))) }
+        if far.count > wantRain { far.removeLast(far.count - wantRain) }
+        let rc = night ? Color(red: 0.69, green: 0.78, blue: 0.94) : Color(red: 0.82, green: 0.89, blue: 1)
+        var rainPath = [Path](repeating: Path(), count: 3)
+        for i in 0..<far.count {
+            far[i].y += far[i].v * dt; far[i].x += sl * dt * (far[i].v / 900)
+            if far[i].y > H + 20 { far[i].y = -30; far[i].x = .random(in: -100...(W + 100)) }
+            let d = far[i], b = min(2, Int(d.a * 8) - 1 + 1) % 3
+            rainPath[b].move(to: CGPoint(x: d.x, y: d.y)); rainPath[b].addLine(to: CGPoint(x: d.x - sl * d.l / d.v, y: d.y - d.l))
+        }
+        for (b, p) in rainPath.enumerated() { ctx.stroke(p, with: .color(rc.opacity(0.14 + Double(b) * 0.09)), style: StrokeStyle(lineWidth: 1.1, lineCap: .round)) }
+        while flakes.count < wantSnow { flakes.append(Flake(x: .random(in: 0...W), y: .random(in: -20...H), v: .random(in: 30...80), r: .random(in: 0.9...3.2), p: .random(in: 0...6.3), a: .random(in: 0.35...0.85))) }
+        if flakes.count > wantSnow { flakes.removeLast(flakes.count - wantSnow) }
+        for i in 0..<flakes.count {
+            flakes[i].y += flakes[i].v * dt; flakes[i].p += dt * 1.4; flakes[i].x += (sin(flakes[i].p) * 22 + sl * 0.35) * dt
+            if flakes[i].y > H + 6 { flakes[i].y = -8; flakes[i].x = .random(in: 0...W) }
+            if flakes[i].x > W + 10 { flakes[i].x = -10 }; if flakes[i].x < -10 { flakes[i].x = W + 10 }
+            let f = flakes[i]
+            ctx.fill(Path(ellipseIn: CGRect(x: f.x - f.r, y: f.y - f.r, width: f.r * 2, height: f.r * 2)), with: .color(.white.opacity(f.a)))
+        }
+        // lightning bolt
+        if let b = bolt {
+            let al = b.age < 0.08 ? 1 : b.age < 0.14 ? 0.2 : b.age < 0.2 ? 0.9 : max(0, 1 - (b.age - 0.2) / 0.35)
+            if al > 0 {
+                ctx.drawLayer { l in
+                    l.addFilter(.shadow(color: Color(red: 0.67, green: 0.75, blue: 1), radius: 12))
+                    for (pts, w) in b.paths {
+                        var p = Path(); p.addLines(pts)
+                        l.stroke(p, with: .color(Color(red: 0.92, green: 0.94, blue: 1).opacity(al)), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Front layer drawing
+    func drawFront(_ ctx: inout GraphicsContext, size: CGSize, date: Date) {
+        step(date, size: size)
+        guard mode != .off else { return }
+        let S = visibleSurfaces(); let byID = Dictionary(S.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+
+        // falling rain streaks / flakes that will land on tiles
+        var rainP = Path(), snowP = Path()
+        for p in landers {
+            guard let s = byID[p.id] else { continue }
+            let ty = edgeY(s, p.tx)
+            if p.rain {
+                let prog = clamp((p.y - (ty - 110)) / 30)
+                var q = Path(); q.move(to: CGPoint(x: p.x - slant * 0.011, y: p.y - 15)); q.addLine(to: CGPoint(x: p.x, y: p.y))
+                ctx.stroke(q, with: .color(Color(red: 0.84, green: 0.91, blue: 1).opacity(0.5 * prog)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+            } else {
+                let prog = clamp((p.y - (ty - 64)) / 20)
+                ctx.fill(Path(ellipseIn: CGRect(x: p.x - p.r, y: p.y - p.r, width: p.r * 2, height: p.r * 2)), with: .color(.white.opacity(0.9 * prog)))
+            }
+        }
+        _ = rainP; _ = snowP; rainP = Path(); snowP = Path()
+
+        for s in S {
+            guard let st = states[s.id] else { continue }
+            // snow pile
+            var any = false; for i in stride(from: 0, to: st.cols, by: 2) where st.snow[i] > 0.15 { any = true; break }
+            if any { drawPile(&ctx, s, st) }
+            // runners
+            for q in st.runners {
+                if q.trail.count > 1 {
+                    var tp = Path(); tp.addLines(q.trail)
+                    ctx.stroke(tp, with: .color(.white.opacity(0.16)), style: StrokeStyle(lineWidth: max(0.8, q.r * 0.55), lineCap: .round, lineJoin: .round))
+                }
+                bead(&ctx, q.x, q.y, q.r)
+            }
+            // hanging drips
+            let bottom = Double(s.rect.maxY)
+            for d in st.drips where d.size >= 0.08 {
+                let x = Double(s.rect.minX + s.radius) + d.u * Double(s.rect.width - s.radius * 2), r = 1.2 + d.size * 3.1, cy = bottom + r * 0.5 + d.size * 3
+                var p = Path()
+                p.move(to: CGPoint(x: x - r * 0.55, y: bottom - 0.5))
+                p.addQuadCurve(to: CGPoint(x: x - r, y: cy), control: CGPoint(x: x - r * 0.3, y: bottom + r * 0.5))
+                p.addArc(center: CGPoint(x: x, y: cy), radius: r, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: true)
+                p.addQuadCurve(to: CGPoint(x: x + r * 0.55, y: bottom - 0.5), control: CGPoint(x: x + r * 0.3, y: bottom + r * 0.5))
+                p.closeSubpath()
+                ctx.fill(p, with: .linearGradient(Gradient(colors: [Color(red: 0.82, green: 0.91, blue: 1).opacity(0.55), Color(red: 0.92, green: 0.96, blue: 1).opacity(0.28), Color(red: 0.7, green: 0.82, blue: 0.98).opacity(0.5)]), startPoint: CGPoint(x: x - r, y: cy), endPoint: CGPoint(x: x + r, y: cy)))
+                ctx.stroke(p, with: .color(.white.opacity(0.7)), lineWidth: 0.8)
+                let hr = max(0.6, r * 0.22)
+                ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.35 - hr, y: cy - r * 0.3 - hr, width: hr * 2, height: hr * 2)), with: .color(.white.opacity(0.9)))
+            }
+        }
+        // falling drips
+        for d in drops {
+            let len = min(26, 4 + d.v * 0.012)
+            let body = CGRect(x: d.x - d.r * 0.75, y: d.y - len * 0.35 - (len * 0.75 + d.r), width: d.r * 1.5, height: (len * 0.75 + d.r) * 2)
+            ctx.fill(Path(ellipseIn: body), with: .linearGradient(Gradient(colors: [Color(red: 0.86, green: 0.92, blue: 1).opacity(0), Color(red: 0.92, green: 0.96, blue: 1).opacity(0.75)]), startPoint: CGPoint(x: d.x, y: d.y - len), endPoint: CGPoint(x: d.x, y: d.y + d.r)))
+            ctx.fill(Path(ellipseIn: CGRect(x: d.x - d.r * 0.8, y: d.y - d.r * 0.8, width: d.r * 1.6, height: d.r * 1.6)), with: .color(.white.opacity(0.95)))
+        }
+        for s in sparks {
+            ctx.fill(Path(ellipseIn: CGRect(x: s.x - s.r, y: s.y - s.r, width: s.r * 2, height: s.r * 2)), with: .color(Color(red: 0.86, green: 0.93, blue: 1).opacity(clamp(s.l / s.L) * 0.85)))
+        }
+        for r in ripples {
+            let k = 1 - r.l / 0.35
+            ctx.stroke(Path(ellipseIn: CGRect(x: r.x - (2 + k * 9), y: r.y - (0.8 + k * 2.2), width: (2 + k * 9) * 2, height: (0.8 + k * 2.2) * 2)), with: .color(.white.opacity((1 - k) * 0.5)), lineWidth: 1)
+        }
+        if flash > 0.01 {
+            let f = flash * (0.5 + 0.5 * sin(t * 90))
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.88, green: 0.91, blue: 1).opacity(clamp(f) * 0.42)))
+        }
+    }
+
+    private func bead(_ ctx: inout GraphicsContext, _ x: Double, _ y: Double, _ r: Double) {
+        let p = Path(ellipseIn: CGRect(x: x - r * 0.85, y: y - r * 1.15, width: r * 1.7, height: r * 2.3))
+        ctx.fill(p, with: .color(Color(red: 0.78, green: 0.88, blue: 1).opacity(0.28)))
+        ctx.stroke(p, with: .color(.white.opacity(0.65)), lineWidth: 0.7)
+        ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.3 - r * 0.25, y: y - r * 0.4 - r * 0.25, width: r * 0.5, height: r * 0.5)), with: .color(.white.opacity(0.9)))
+    }
+
+    private func drawPile(_ ctx: inout GraphicsContext, _ s: FXSurface, _ st: Surf) {
+        let n = st.cols
+        var top: [CGPoint] = [], base: [CGPoint] = []
+        top.reserveCapacity(n); base.reserveCapacity(n)
+        for i in 0..<n {
+            let x = Double(s.rect.minX) + (Double(i) + 0.5) / Double(n) * Double(s.rect.width)
+            let ey = edgeY(s, x)
+            top.append(CGPoint(x: x, y: ey - st.snow[i] * env(s, x))); base.append(CGPoint(x: x, y: ey + 1.5))
+        }
+        var fill = Path()
+        fill.move(to: base[0]); fill.addLines(top); fill.addLine(to: base[n - 1])
+        for p in base.reversed() { fill.addLine(to: p) }
+        fill.closeSubpath()
+        let y0 = Double(s.rect.minY)
+        ctx.drawLayer { l in
+            l.addFilter(.shadow(color: Color(red: 0.08, green: 0.16, blue: 0.35).opacity(0.28), radius: 4, x: 0, y: 1.5))
+            l.fill(fill, with: .linearGradient(Gradient(colors: [.white, Color(red: 0.93, green: 0.96, blue: 1), Color(red: 0.8, green: 0.87, blue: 0.96)]),
+                                               startPoint: CGPoint(x: 0, y: y0 - 18), endPoint: CGPoint(x: 0, y: y0 + 3)))
+        }
+        var line = Path(); line.addLines(top)
+        ctx.stroke(line, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+    }
+}
+
+@inline(__always) func clamp(_ v: Double, _ a: Double = 0, _ b: Double = 1) -> Double { max(a, min(b, v)) }
+@inline(__always) func smooth(_ t: Double) -> Double { t * t * (3 - 2 * t) }

@@ -1,0 +1,248 @@
+import XCTest
+import SwiftUI
+
+// MARK: - Fixture helpers (real api.weather.gov responses captured for Anchorage, AK)
+
+enum Fixture {
+    static func data(_ name: String) throws -> Data {
+        let b = Bundle(for: NWSWeatherTests.self)
+        let url = b.url(forResource: name, withExtension: "json", subdirectory: "Fixtures") ?? b.url(forResource: name, withExtension: "json")
+        return try Data(contentsOf: XCTUnwrap(url, "missing fixture \(name)"))
+    }
+    static func decode<T: Decodable>(_ t: T.Type, _ name: String) throws -> T { try JSONDecoder().decode(t, from: data(name)) }
+}
+
+/// Serves fixtures for every NWS URL so the full client pipeline runs offline.
+final class FixtureProtocol: URLProtocol {
+    static var requested: [String] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!, path = url.path
+        Self.requested.append(url.absoluteString)
+        let name: String?
+        if path.hasPrefix("/points/") { name = "points" }
+        else if path.hasSuffix("/forecast/hourly") { name = "hourly" }
+        else if path.hasSuffix("/forecast") { name = "forecast" }
+        else if path.hasSuffix("/stations") { name = "stations" }
+        else if path.hasPrefix("/gridpoints/") { name = "grid" }
+        else if path.hasPrefix("/alerts/active") { name = "alerts" }
+        else if path.contains("/observations/latest") { name = "obs" }
+        else if path.hasPrefix("/products/types/AFD") { name = "afdlist" }
+        else if path.hasPrefix("/products/") { name = "afd" }
+        else { name = nil }
+        if let name, let d = try? Fixture.data(name) {
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: d)
+        } else {
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+final class NWSWeatherTests: XCTestCase {
+
+    // MARK: Parsing
+    func testPointsParses() throws {
+        let p = try Fixture.decode(PointsResponse.self, "points").properties
+        XCTAssertEqual(p.cwa, "AFC"); XCTAssertEqual(p.radarStation, "PAHG"); XCTAssertEqual(p.timeZone, "America/Anchorage")
+        XCTAssertTrue(p.forecastHourly.hasSuffix("/forecast/hourly"))
+    }
+    func testForecastAndHourlyParse() throws {
+        let f = try Fixture.decode(ForecastResponse.self, "forecast").properties.periods.compactMap(Build.period)
+        XCTAssertGreaterThanOrEqual(f.count, 12)
+        XCTAssertTrue(f.allSatisfy { $0.end > $0.start })
+        let h = try Fixture.decode(ForecastResponse.self, "hourly").properties.periods.compactMap(Build.period)
+        XCTAssertGreaterThan(h.count, 100)
+        XCTAssertEqual(h.count, try Fixture.decode(ForecastResponse.self, "hourly").properties.periods.count, "no hourly period may be dropped")
+    }
+    func testGridSeriesAndIntervals() throws {
+        let g = Build.grid(try Fixture.decode(GridResponse.self, "grid"))
+        for key in ["temperature", "skyCover", "quantitativePrecipitation", "windGust", "apparentTemperature"] { XCTAssertNotNil(g.series[key], key) }
+        let (a, b) = try XCTUnwrap(NWSDate.parseInterval("2026-11-27T12:00:00+00:00/PT6H"))
+        XCTAssertEqual(b.timeIntervalSince(a), 6 * 3600)
+        XCTAssertEqual(NWSDate.parseDuration("P1DT2H30M"), 86400 + 7200 + 1800)
+        let s = try XCTUnwrap(g.series["temperature"]?.first)
+        XCTAssertNotNil(g.value("temperature", at: s.start.addingTimeInterval(1)))
+    }
+    func testGridSumIsProrated() {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        let g = GridData(series: ["q": [Seg(start: t0, end: t0.addingTimeInterval(6 * 3600), value: 6)]])
+        XCTAssertEqual(g.sum("q", from: t0, to: t0.addingTimeInterval(3 * 3600)), 3, accuracy: 0.001)
+        XCTAssertEqual(g.sum("q", from: t0.addingTimeInterval(-3600), to: t0.addingTimeInterval(7 * 3600)), 6, accuracy: 0.001)
+    }
+    func testObservationConvertsUnits() throws {
+        let o = try Fixture.decode(ObservationResponse.self, "obs").properties
+        let c = Build.current(obs: o, stationId: "PAMR", stationName: "x", hourly: nil, grid: GridData(), now: Date())
+        XCTAssertEqual(c.tempF, -1.7 * 9 / 5 + 32, accuracy: 0.01)
+        XCTAssertEqual(c.windMph, 12.96 * 0.621371, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(c.pressurePa), try XCTUnwrap(o.seaLevelPressure?.value ?? o.barometricPressure?.value), accuracy: 1, "prefers sea-level pressure")
+        XCTAssertTrue(c.fromObservation)
+    }
+    func testAlertsAndDiscussionParse() throws {
+        let a = try Fixture.decode(AlertsResponse.self, "alerts").features.map { Build.alert($0.properties) }
+        XCTAssertFalse(a.isEmpty); XCTAssertTrue(a.allSatisfy { !$0.event.isEmpty })
+        let p = try Fixture.decode(ProductResponse.self, "afd")
+        XCTAssertTrue((p.productText ?? "").contains("AREA FORECAST DISCUSSION") || (p.productText ?? "").count > 500)
+    }
+
+    // MARK: Full client pipeline against fixtures
+    func testClientBuildsSnapshotOffline() async throws {
+        let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [FixtureProtocol.self]
+        let client = NWSClient(session: URLSession(configuration: cfg))
+        // Fixture "now" sits inside the captured hourly window.
+        let hourly = try Fixture.decode(ForecastResponse.self, "hourly").properties.periods.compactMap(Build.period)
+        let now = hourly[2].start.addingTimeInterval(60)
+        let snap = try await client.loadSnapshot(lat: 61.2181, lon: -149.9003, now: now)
+        XCTAssertEqual(snap.city, "Anchorage"); XCTAssertEqual(snap.state, "AK")
+        XCTAssertEqual(snap.timeZone.identifier, "America/Anchorage")
+        XCTAssertGreaterThan(snap.hourly.count, 100); XCTAssertGreaterThanOrEqual(snap.days.count, 6)
+        XCTAssertTrue(snap.days.first!.isToday || snap.days.count > 0)
+        XCTAssertNotNil(snap.discussion); XCTAssertFalse(snap.alerts.isEmpty)
+        XCTAssertEqual(snap.current.stationId, "PAMR")
+        XCTAssertTrue(snap.days.allSatisfy { $0.hi >= $0.lo })
+        XCTAssertEqual(snap.radarStation, "PAHG")
+        XCTAssertTrue(FixtureProtocol.requested.allSatisfy { $0.contains("api.weather.gov") }, "all data must come from NWS hosts")
+    }
+    func testOutOfCoverageIs404() async {
+        final class NotFound: URLProtocol {
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for r: URLRequest) -> URLRequest { r }
+            override func startLoading() { client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed); client?.urlProtocolDidFinishLoading(self) }
+            override func stopLoading() {}
+        }
+        let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [NotFound.self]
+        do { _ = try await NWSClient(session: URLSession(configuration: cfg)).loadSnapshot(lat: 51.5, lon: -0.12); XCTFail("expected error") }
+        catch NWSError.outOfCoverage { } catch { XCTFail("wrong error \(error)") }
+    }
+
+    // MARK: Condition classification
+    func testClassify() {
+        XCTAssertEqual(WX.classify("Sunny").sky, 0.05)
+        XCTAssertLessThan(WX.classify("Mostly Sunny").sky, 0.3)
+        XCTAssertEqual(WX.classify("Mostly Cloudy").sky, 0.8)
+        XCTAssertGreaterThan(WX.classify("Heavy Rain").rain, 0.9)
+        XCTAssertLessThan(WX.classify("Light Snow").snow, 0.4)
+        XCTAssertTrue(WX.classify("Thunderstorms").thunder)
+        let mix = WX.classify("Rain And Snow"); XCTAssertTrue(mix.rain > 0 && mix.snow > 0)
+        XCTAssertEqual(WX.classify("Freezing Rain").ice, 1)
+        XCTAssertGreaterThan(WX.classify("Dense Fog").fog, 0.9)
+        XCTAssertEqual(WX.classify("Slight Chance Light Snow", pop: 20).snow, 0, "a slight chance is not snowing now")
+        XCTAssertGreaterThan(WX.classify("Chance Rain Showers", pop: 60).rain, 0)
+        XCTAssertEqual(WX.classify("Sunny").symbol(isDay: true), "sun.max.fill")
+        XCTAssertEqual(WX.classify("Clear").symbol(isDay: false), "moon.stars.fill")
+        for s in SimScenario.allCases { XCTAssertFalse(WX.scenario(s).symbol(isDay: true).isEmpty) }
+    }
+
+    // MARK: Astronomy
+    func testSunTimesAnchorage() {
+        let s = Astro.sunTimes(ISO8601DateFormatter().date(from: "2026-11-27T20:00:00Z")!, lat: 61.2181, lon: -149.9003)
+        // Anchorage on Nov 27: sunrise ≈ 9:37 AKST (18:37Z), sunset ≈ 3:59 PM AKST (00:59Z)
+        XCTAssertEqual(s.sunrise!.timeIntervalSince1970, ISO8601DateFormatter().date(from: "2026-11-27T18:37:00Z")!.timeIntervalSince1970, accuracy: 600)
+        XCTAssertEqual(s.sunset!.timeIntervalSince1970, ISO8601DateFormatter().date(from: "2026-11-28T00:59:00Z")!.timeIntervalSince1970, accuracy: 600)
+    }
+    func testPolarAndAltitude() {
+        XCTAssertEqual(Astro.sunTimes(ISO8601DateFormatter().date(from: "2026-06-21T20:00:00Z")!, lat: 71.29, lon: -156.79).polar, .day)
+        XCTAssertEqual(Astro.sunTimes(ISO8601DateFormatter().date(from: "2026-12-21T20:00:00Z")!, lat: 71.29, lon: -156.79).polar, .night)
+        XCTAssertGreaterThan(Astro.sunAltitude(ISO8601DateFormatter().date(from: "2026-06-21T20:00:00Z")!, lat: 40, lon: -105), 60)
+        XCTAssertLessThan(Astro.sunAltitude(ISO8601DateFormatter().date(from: "2026-06-21T08:00:00Z")!, lat: 40, lon: -105), 0)
+    }
+    func testMoon() {
+        let m = Astro.moon(ISO8601DateFormatter().date(from: "2026-12-24T05:00:00Z")!)   // known full moon
+        XCTAssertEqual(m.name, "Full Moon"); XCTAssertGreaterThan(m.illumination, 0.98)
+        XCTAssertLessThan(Astro.moon(ISO8601DateFormatter().date(from: "2026-12-09T23:00:00Z")!).illumination, 0.05)
+    }
+
+    // MARK: Units & places
+    func testUnits() {
+        var u = Units(); XCTAssertEqual(u.t(32), 32); XCTAssertEqual(u.tStr(212), "212°")
+        u.temp = .c; XCTAssertEqual(u.t(32), 0); XCTAssertEqual(u.t(212), 100)
+        u.system = .metric; XCTAssertEqual(u.speed(10), 16); XCTAssertEqual(u.pressure(101325), "1013"); XCTAssertEqual(u.visibility(16090), "16+")
+        u.system = .imperial; XCTAssertEqual(u.pressure(101325), "29.92"); XCTAssertEqual(u.visibility(16090), "10+"); XCTAssertEqual(u.precip(25.4), "1.00")
+        XCTAssertEqual(cardinal(0), "N"); XCTAssertEqual(cardinal(350), "N"); XCTAssertEqual(cardinal(225), "SW"); XCTAssertEqual(cardinalToDeg("ENE"), 67.5)
+    }
+    func testCitySearch() {
+        XCTAssertGreaterThan(Cities.all.count, 150)
+        XCTAssertEqual(Cities.search("anch").first?.name, "Anchorage")
+        XCTAssertTrue(Cities.search("Portland").contains { $0.state == "OR" } && Cities.search("Portland").contains { $0.state == "ME" })
+        XCTAssertEqual(Cities.search("61.2, -149.9").first?.lat, 61.2)
+        XCTAssertTrue(Cities.search("zzzzzz").isEmpty)
+        XCTAssertTrue(Cities.all.allSatisfy { abs($0.lat) <= 90 && abs($0.lon) <= 180 })
+    }
+    func testDaysGroupNightsWithPrecedingDay() throws {
+        let periods = try Fixture.decode(ForecastResponse.self, "forecast").properties.periods.compactMap(Build.period)
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/Anchorage")!
+        let days = Build.days(periods: periods, hourly: [], cal: cal, now: periods[0].start)
+        XCTAssertEqual(Set(days.map(\.key)).count, days.count)
+        XCTAssertEqual(days.filter(\.isToday).count, 1)
+    }
+
+    // MARK: Effects simulation (headless)
+    private func sim(_ engine: FXEngine, seconds: Double, from t0: Date) -> Date {
+        var t = t0
+        for _ in 0..<Int(seconds / 0.016) { t = t.addingTimeInterval(0.016); engine.step(t, size: CGSize(width: 390, height: 844)) }
+        return t
+    }
+    private func makeEngine(_ s: SimScenario) -> FXEngine {
+        let e = FXEngine()
+        e.surfaces = ["a": FXSurface(id: "a", rect: CGRect(x: 20, y: 200, width: 350, height: 160), radius: 26),
+                      "b": FXSurface(id: "b", rect: CGRect(x: 20, y: 380, width: 350, height: 160), radius: 26)]
+        e.apply(SkyState(wx: WX.scenario(s), altitude: 40, windX: 0)); e.snap()
+        return e
+    }
+    func testSnowAccumulatesOnTiles() {
+        let e = makeEngine(.snow); e.speed = 20
+        _ = sim(e, seconds: 30, from: Date())
+        XCTAssertGreaterThan(e.stats.maxPile, 4, "snow should visibly pile up")
+        XCTAssertLessThanOrEqual(e.stats.maxPile, 14, "pile height is capped")
+        XCTAssertEqual(e.stats.surfaces, 2)
+    }
+    func testSnowMeltsWhenItStops() {
+        let e = makeEngine(.snow); e.speed = 20
+        var t = sim(e, seconds: 30, from: Date()); let peak = e.stats.maxPile
+        e.apply(SkyState(wx: WX.scenario(.clear), altitude: 40, windX: 0))
+        t = sim(e, seconds: 90, from: t)
+        XCTAssertLessThan(e.stats.maxPile, peak * 0.6, "piles thaw once snowfall ends")
+    }
+    func testRainMeltsSnowFasterThanClear() {
+        let a = makeEngine(.snow); a.speed = 20; let b = makeEngine(.snow); b.speed = 20
+        var ta = sim(a, seconds: 30, from: Date()), tb = sim(b, seconds: 30, from: Date())
+        a.apply(SkyState(wx: WX.scenario(.rain), altitude: 40, windX: 0)); b.apply(SkyState(wx: WX.scenario(.clear), altitude: 40, windX: 0))
+        ta = sim(a, seconds: 2, from: ta); tb = sim(b, seconds: 2, from: tb)
+        XCTAssertLessThan(a.stats.maxPile, b.stats.maxPile)
+    }
+    func testRainCreatesDripsAndCascade() {
+        let e = makeEngine(.heavyRain)
+        var t = Date(), sawHanging = 0, sawFalling = 0, sawRunner = 0
+        for _ in 0..<60 { t = sim(e, seconds: 2, from: t); sawHanging = max(sawHanging, e.stats.hanging); sawFalling = max(sawFalling, e.stats.falling); sawRunner = max(sawRunner, e.stats.runners) }
+        XCTAssertGreaterThan(sawHanging, 0, "water should hang from tile bottoms")
+        XCTAssertGreaterThan(sawFalling, 0, "drips should detach and fall")
+        XCTAssertGreaterThan(sawRunner, 0, "beads should run down the glass")
+        XCTAssertEqual(e.stats.maxPile, 0, "rain never piles snow")
+    }
+    func testThunderFlashes() {
+        let e = makeEngine(.thunder); _ = sim(e, seconds: 40, from: Date())
+        XCTAssertGreaterThan(e.stats.flashes, 0)
+        let q = makeEngine(.thunder); q.mode = .reduced; _ = sim(q, seconds: 40, from: Date())
+        XCTAssertEqual(q.stats.flashes, 0, "reduced mode suppresses lightning flashes")
+    }
+    func testOffModeSimulatesNothing() {
+        let e = makeEngine(.snow); e.mode = .off; _ = sim(e, seconds: 10, from: Date())
+        XCTAssertEqual(e.stats.maxPile, 0); XCTAssertEqual(e.stats.landers, 0)
+    }
+    func testOffscreenAndUnderHeaderTilesAreIgnored() {
+        let e = makeEngine(.snow)
+        e.surfaces = ["off": FXSurface(id: "off", rect: CGRect(x: 20, y: 2000, width: 350, height: 160), radius: 26),
+                      "hdr": FXSurface(id: "hdr", rect: CGRect(x: 20, y: 10, width: 350, height: 160), radius: 26),
+                      "pill": FXSurface(id: "pill", rect: CGRect(x: 100, y: 10, width: 190, height: 44), radius: 22, pinned: true)]
+        _ = sim(e, seconds: 1, from: Date())
+        XCTAssertEqual(e.stats.surfaces, 1, "only the pinned pill counts")
+    }
+    func testSkyPalette() {
+        let day = SkyTheme.palette(altitude: 45, wx: WX.classify("Sunny")), night = SkyTheme.palette(altitude: -30, wx: WX.classify("Clear"))
+        XCTAssertGreaterThan(day.luminance, night.luminance)
+        XCTAssertGreaterThan(SkyTheme.palette(altitude: 45, wx: WX.classify("Heavy Snow")).luminance, SkyTheme.palette(altitude: 45, wx: WX.classify("Thunderstorms")).luminance)
+    }
+}

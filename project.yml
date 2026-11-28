@@ -1,0 +1,69 @@
+name: NWSWeather
+options:
+  bundleIdPrefix: app.nwsweather
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  NWSWeather:
+    type: application
+    platform: iOS
+    sources: [NWSWeather]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.nwsweather.NWSWeather
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+    info:
+      path: NWSWeather/Info.plist
+      properties:
+        CFBundleDisplayName: Weather
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSLocationWhenInUseUsageDescription: Weather uses your location to show National Weather Service forecasts for where you are.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        ITSAppUsesNonExemptEncryption: false
+  NWSWeatherTests:
+    type: bundle.unit-test
+    platform: iOS
+    # Host-less logic tests: the app's model/engine sources are compiled straight into the test bundle.
+    sources:
+      - NWSWeatherTests
+      - NWSWeather/Core
+      - NWSWeather/FX
+      - NWSWeather/UI/Theme.swift
+      - path: Fixtures
+        type: folder
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.nwsweather.NWSWeatherTests
+        TEST_HOST: ""
+        BUNDLE_LOADER: ""
+  NWSWeatherUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [NWSWeatherUITests]
+    dependencies: [{target: NWSWeather}]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.nwsweather.NWSWeatherUITests
+schemes:
+  NWSWeather:
+    build: {targets: {NWSWeather: all}}
+    run: {config: Debug}
+    test:
+      targets: [NWSWeatherTests, NWSWeatherUITests]

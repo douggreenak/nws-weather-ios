@@ -1,0 +1,136 @@
+import SwiftUI
+
+enum SheetKind: Identifiable {
+    case locations, settings, alert(WeatherAlert), discussion, detail(DetailKind)
+    var id: String { switch self { case .locations: "loc"; case .settings: "set"; case .alert(let a): "alert\(a.id)"; case .discussion: "afd"; case .detail(let k): "detail\(k.id)" } }
+}
+
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var sheet: SheetKind?
+    @State private var scrolled = false
+    @State private var pageID: UUID?
+
+    var body: some View {
+        let place = model.selectedPlace
+        let sky = model.sky(for: place)
+        let palette = SkyTheme.palette(altitude: sky.altitude, wx: sky.wx)
+        GeometryReader { geo in
+            ZStack {
+                SkyBackground(palette: palette)
+                FXBackLayer(engine: model.fx)
+                pager
+                topBar(place: place, sky: sky)
+                FXFrontLayer(engine: model.fx)
+                toast
+            }
+            .onAppear { model.fx.topInset = geo.safeAreaInsets.top + 56 }
+            .onChange(of: geo.safeAreaInsets.top) { _, v in model.fx.topInset = v + 56 }
+        }
+        .environment(\.glassDark, min(0.34, 0.08 + max(0, palette.luminance - 0.33) * 0.9))
+        .preferredColorScheme(.dark)
+        .onPreferenceChange(FXSurfaceKey.self) { list in model.fx.surfaces = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b }) }
+        .onChange(of: sky, initial: true) { _, s in model.fx.apply(s) }
+        .onChange(of: model.effects, initial: true) { _, m in model.fx.mode = m }
+        .onChange(of: model.timelapse, initial: true) { _, v in model.fx.speed = v }
+        .onChange(of: model.selectedID) { _, id in withAnimation(.snappy) { pageID = id }; Task { await model.load(model.selectedPlace) } }
+        .onChange(of: pageID) { _, id in if let id, id != model.selectedID { model.selectedID = id } }
+        .onChange(of: scenePhase) { _, p in if p == .active { model.loadAllStale() } }
+        .task {
+            pageID = model.selectedID
+            model.fx.snap()
+            if UserDefaults.standard.bool(forKey: "prefillSnow") { try? await Task.sleep(for: .seconds(1.5)); model.fx.prefillSnow(9) }
+            model.loadAllStale()
+            if let s = UserDefaults.standard.string(forKey: "sheet") {   // demo/test hook: -sheet locations|settings|detail-wind|...
+                try? await Task.sleep(for: .seconds(6))
+                let k: [String: DetailKind] = ["detail-feels": .feels, "detail-wind": .wind, "detail-humidity": .humidity, "detail-pressure": .pressure, "detail-visibility": .visibility,
+                                               "detail-precip": .precip, "detail-clouds": .clouds, "detail-sun": .sun, "detail-moon": .moon, "detail-station": .station, "detail-radar": .radar]
+                switch s {
+                case "locations": sheet = .locations
+                case "settings": sheet = .settings
+                case "discussion": sheet = .discussion
+                case "detail-hour": if let h = model.selectedSnapshot?.hourly.dropFirst(3).first { sheet = .detail(.hour(h)) }
+                default: if let d = k[s], model.selectedSnapshot != nil { sheet = .detail(d) }
+                }
+            }
+            while !Task.isCancelled {                      // keep sun position + age labels fresh; auto-refresh
+                try? await Task.sleep(for: .seconds(60)); model.now = Date()
+                if let s = model.selectedSnapshot, Date().timeIntervalSince(s.fetchedAt) > 600 { model.refreshSelected(force: false) }
+            }
+        }
+        .sheet(item: $sheet) { kind in
+            switch kind {
+            case .locations: LocationsSheet().presentationDetents([.large])
+            case .settings: SettingsSheet().presentationDetents([.large])
+            case .alert(let a): AlertSheet(alert: a, tz: model.selectedSnapshot?.timeZone ?? .current).presentationDetents([.medium, .large])
+            case .detail(let k):
+                if let snap = model.selectedSnapshot { DetailSheet(kind: k, snap: snap, place: model.selectedPlace).presentationDetents([.large]) }
+            case .discussion:
+                if let d = model.selectedSnapshot?.discussion { DiscussionSheet(product: d, tz: model.selectedSnapshot?.timeZone ?? .current).presentationDetents([.large]) }
+            }
+        }
+    }
+
+    private var pager: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(model.places) { p in
+                    LocationPage(place: p,
+                                 onScroll: { y in if p.id == model.selectedID { let s = y > 150; if s != scrolled { withAnimation(.snappy) { scrolled = s } } } },
+                                 openAlert: { sheet = .alert($0) }, openDiscussion: { sheet = .discussion }, openDetail: { sheet = .detail($0) })
+                        .containerRelativeFrame(.horizontal).id(p.id)
+                }
+            }.scrollTargetLayout()
+        }
+        .scrollPosition(id: $pageID).scrollTargetBehavior(.paging).scrollIndicators(.hidden)
+        .ignoresSafeArea(edges: .bottom)
+    }
+
+    private func topBar(place: Place, sky: SkyState) -> some View {
+        VStack {
+            HStack(spacing: 10) {
+                Button { sheet = .locations } label: { Image(systemName: "list.bullet").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
+                    .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Locations").accessibilityIdentifier("btn.locations")
+                Spacer(minLength: 0)
+                pill(place: place, sky: sky)
+                Spacer(minLength: 0)
+                GlassEffectContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        Button { model.refreshSelected() } label: {
+                            Image(systemName: "arrow.clockwise").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
+                                .rotationEffect(.degrees(model.loading.contains(place.id) ? 360 : 0)).animation(model.loading.contains(place.id) ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: model.loading.contains(place.id))
+                        }.buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Refresh").accessibilityIdentifier("btn.refresh")
+                        Button { sheet = .settings } label: { Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
+                            .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Settings and simulator").accessibilityIdentifier("btn.settings")
+                    }
+                }
+            }
+            .padding(.horizontal, 14).padding(.top, 4)
+            Spacer()
+        }
+    }
+
+    private func pill(place: Place, sky: SkyState) -> some View {
+        let c = model.selectedSnapshot?.current
+        return HStack(spacing: 8) {
+            if let c { WXIcon(wx: model.sim.map(WX.scenario) ?? c.wx, isDay: sky.isDay, size: 18) }
+            Text(place.name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+            if let c { Text(model.units.tStr(c.tempF)).font(.system(size: 15, weight: .semibold)).monospacedDigit() }
+        }
+        .padding(.horizontal, 16).frame(height: 44)
+        .glassEffect(.regular, in: .capsule)
+        .fxSurface("pill", radius: 22, pinned: true)
+        .opacity(scrolled ? 1 : 0).offset(y: scrolled ? 0 : -12).scaleEffect(scrolled ? 1 : 0.9)
+        .accessibilityHidden(!scrolled).accessibilityIdentifier("pill")
+        .frame(maxWidth: 210)
+    }
+
+    @ViewBuilder private var toast: some View {
+        if let t = model.toastText {
+            VStack { Spacer(); Text(t).font(.system(size: 14, weight: .semibold)).padding(.horizontal, 18).padding(.vertical, 12).glassEffect(.regular, in: .capsule).padding(.bottom, 40) }
+                .transition(.move(edge: .bottom).combined(with: .opacity)).animation(.snappy, value: model.toastText)
+                .accessibilityIdentifier("toast")
+        }
+    }
+}
