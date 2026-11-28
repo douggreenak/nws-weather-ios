@@ -63,7 +63,7 @@ struct FXTileOverlay: View {
     static let pad: CGFloat = 44
     var body: some View {
         if let engine {
-            TimelineView(FXSchedule(engine: engine)) { tl in
+            TimelineView(FXSchedule(engine: engine, tile: true)) { tl in
                 Canvas(rendersAsynchronously: false) { ctx, size in
                     _ = tl.date
                     var c = ctx

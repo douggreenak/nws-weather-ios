@@ -82,6 +82,11 @@ final class AppModel {
         if !force, let s = snapshots[place.id], Date().timeIntervalSince(s.fetchedAt) < 300 { return }
         loading.insert(place.id); errors[place.id] = nil
         defer { loading.remove(place.id) }
+        // Show the last forecast from disk straight away; the fresh one replaces it when it arrives.
+        if snapshots[place.id] == nil, var cached = try? await client.loadSnapshot(lat: place.lat, lon: place.lon, cacheOnly: true) {
+            cached.fetchedAt = .distantPast      // shown immediately, but still due a refresh
+            if snapshots[place.id] == nil { snapshots[place.id] = cached; now = Date() }
+        }
         do {
             if force { await client.clearCache() }
             let snap = try await client.loadSnapshot(lat: place.lat, lon: place.lon)

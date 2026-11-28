@@ -34,6 +34,7 @@ The app has light and dark icons (plus a tinted variant): see `NWSWeather/Assets
 - **Settings:** °F/°C, imperial/metric, effects mode (full/reduced/off), and a **simulator** to preview any condition at any time of day.
 - **Moon:** a rendered moon with maria and craters, correct phase and terminator, earthshine, and an 8-night outlook.
 - **Refresh** shows a small system spinner while loading.
+- **Fast start:** NWS responses are cached on disk, so the last forecast appears instantly on launch and refreshes in the background; nearby observation stations are queried in parallel, and idle effect layers stop ticking.
 
 ### Weather effects
 

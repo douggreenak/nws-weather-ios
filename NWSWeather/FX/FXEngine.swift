@@ -94,6 +94,12 @@ final class FXEngine {
         return busy ? (low ? 1.0 / 30 : 1.0 / 60) : (low ? 1.0 / 15 : 1.0 / 24)
     }
 
+    /// Tile overlays only matter when there is something attached to a card (snow, drips, icicles, beads); otherwise they idle.
+    var tileInterval: Double {
+        let active = stats.maxPile > 0.15 || stats.hanging > 0 || stats.runners > 0 || cur.snow > 0.02 || cur.rain > 0.02 || cur.cold > 0.01
+        return active ? frameInterval : 0.5
+    }
+
     // Statistics for tests/diagnostics
     private(set) var stats = Stats()
     struct Stats { var surfaces = 0, maxPile = 0.0, hanging = 0, falling = 0, runners = 0, flashes = 0, landers = 0, clouds = 0 }

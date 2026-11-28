@@ -101,7 +101,7 @@ struct WeatherSnapshot: Sendable {
     let alerts: [WeatherAlert]
     let discussion: DiscussionProduct?
     let updated: Date?
-    let fetchedAt: Date
+    var fetchedAt: Date
 
     var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = timeZone; return c }
 }

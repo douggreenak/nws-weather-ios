@@ -43,6 +43,7 @@ struct RootView: View {
         .task {
             pageID = model.selectedID
             model.fx.snap()
+            Task.detached(priority: .utility) { _ = Cities.search("zz") }   // warm the place index so the first search opens instantly
             if UserDefaults.standard.bool(forKey: "prefillSnow") { try? await Task.sleep(for: .seconds(1.5)); model.fx.prefillSnow(9) }
             model.loadAllStale()
             if let s = UserDefaults.standard.string(forKey: "sheet") {   // demo/test hook: -sheet locations|settings|detail-wind|...
