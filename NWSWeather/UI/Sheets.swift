@@ -59,10 +59,15 @@ struct LocationsSheet: View {
     /// Name → coordinates only (MapKit geocoding, US results). All weather data still comes from the NWS.
     private func lookup() async {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard q.count >= 3, Cities.search(q).count < 5 else { found = []; return }
+        guard q.count >= 2 else { found = []; return }
         searching = true; defer { searching = false }
         try? await Task.sleep(for: .milliseconds(350))
         if Task.isCancelled { return }
+        // Cities outside the NWS's coverage (worldwide name search).
+        let world = await OpenMeteo.searchCities(q)
+        if Task.isCancelled { return }
+        found = world
+        guard q.count >= 3, Cities.search(q).count < 5 else { return }
         let req = MKLocalSearch.Request(); req.naturalLanguageQuery = q; req.resultTypes = [.address, .pointOfInterest]
         guard let resp = try? await MKLocalSearch(request: req).start() else { return }
         var out: [Place] = []
@@ -71,7 +76,7 @@ struct LocationsSheet: View {
             guard pm.isoCountryCode == "US", let name = pm.locality ?? m.name, let st = pm.administrativeArea else { continue }
             if !out.contains(where: { $0.name == name && $0.state == st }) { out.append(Place(name: name, state: st, lat: pm.coordinate.latitude, lon: pm.coordinate.longitude)) }
         }
-        found = out
+        found = world + out
     }
 
     private func nearby(_ ref: (lat: Double, lon: Double)) -> [Place] {
@@ -144,7 +149,7 @@ struct SettingsSheet: View {
                     Picker("Accumulation speed", selection: $m.timelapse) { Text("1×").tag(1.0); Text("6×").tag(6.0); Text("20×").tag(20.0) }.pickerStyle(.segmented).accessibilityIdentifier("sim.speed")
                 } header: { Text("Simulator") } footer: { Text("Preview any weather on the current location. Choose Snow and a faster accumulation speed to watch piles build on the cards.") }
                 Section("About") {
-                    Text("All forecasts, observations, alerts, forecast discussions and radar imagery come from the U.S. National Weather Service (api.weather.gov and radar.weather.gov). Coverage is limited to the United States and its territories.").font(.footnote)
+                    Text("For places in the United States and its territories, all forecasts, observations, alerts, forecast discussions and radar imagery come only from the U.S. National Weather Service (api.weather.gov and radar.weather.gov).\n\nFor cities in other countries the NWS has no coverage, so forecasts and city search come from Open-Meteo (open-meteo.com), which blends national weather models such as ECMWF, DWD ICON, GFS and Météo-France. Only the city's coordinates are sent. Alerts and radar are not available there.").font(.footnote)
                 }
             }
             .scrollContentBackground(.hidden)

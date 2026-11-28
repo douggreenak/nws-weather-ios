@@ -102,6 +102,9 @@ struct WeatherSnapshot: Sendable {
     let discussion: DiscussionProduct?
     let updated: Date?
     var fetchedAt: Date
+    /// Where the data came from: the NWS for U.S. places, Open-Meteo elsewhere.
+    var source = "National Weather Service"
+    var usesNWS: Bool { source == "National Weather Service" }
 
     var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = timeZone; return c }
 }

@@ -261,7 +261,7 @@ struct ForecastTextCard: View {
     var body: some View {
         GlassCard(id: "\(pid).text") {
             VStack(alignment: .leading, spacing: 0) {
-                CardTitle(icon: "text.alignleft", text: "NWS Forecast")
+                CardTitle(icon: "text.alignleft", text: snap.usesNWS ? "NWS Forecast" : "Forecast")
                 ForEach(Array(snap.periods.prefix(4))) { p in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.65)).textCase(.uppercase)

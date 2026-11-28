@@ -7,6 +7,12 @@ struct Place: Identifiable, Codable, Hashable, Sendable {
     var lat: Double
     var lon: Double
     var isCurrentLocation = false
+    /// ISO country code for places outside the U.S. (nil = a U.S. place, or unknown: those are tried on the NWS first).
+    var countryCode: String? = nil
+    /// Uses api.weather.gov (the NWS). Places in other countries use Open-Meteo.
+    /// A named U.S. place from the bundled list (state is a two-letter code); these never fall back to another provider.
+    var isFromUSList: Bool { !isCurrentLocation && state.count == 2 && state == state.uppercased() }
+    var usesNWS: Bool { countryCode.map { OpenMeteo.nwsCountryCodes.contains($0) } ?? true }
     var title: String { state.isEmpty ? name : "\(name), \(state)" }
 }
 

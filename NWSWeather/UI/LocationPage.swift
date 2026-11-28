@@ -98,11 +98,11 @@ struct LocationPage: View {
             if wide {
                 HStack(alignment: .top, spacing: 14) {
                     DailyCard(snap: snap, units: units, pid: pid).frame(maxWidth: .infinity).id("daily")
-                    VStack(spacing: 14) { RadarCard(snap: snap, pid: pid).id("radar"); ChartCard(snap: snap, units: units, pid: pid) }.frame(maxWidth: .infinity)
+                    VStack(spacing: 14) { if snap.usesNWS { RadarCard(snap: snap, pid: pid).id("radar") }; ChartCard(snap: snap, units: units, pid: pid) }.frame(maxWidth: .infinity)
                 }
             } else {
                 DailyCard(snap: snap, units: units, pid: pid).id("daily").zIndex(19)
-                RadarCard(snap: snap, pid: pid).id("radar").zIndex(18)
+                if snap.usesNWS { RadarCard(snap: snap, pid: pid).id("radar").zIndex(18) }
                 ChartCard(snap: snap, units: units, pid: pid).zIndex(17)
             }
             let cols = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)] + (wide ? [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)] : [])
@@ -120,8 +120,8 @@ struct LocationPage: View {
             }.id("tiles").zIndex(16)
             ForecastTextCard(snap: snap, pid: pid, onDiscussion: openDiscussion).id("text").zIndex(15)
             VStack(spacing: 4) {
-                Text("Data: National Weather Service").font(.system(size: 12, weight: .semibold))
-                Text("Forecast updated \(snap.updated.map { Fmt.stamp($0, snap.timeZone) } ?? "—") · \(snap.office ?? "NWS")").font(.system(size: 12))
+                Text("Data: \(snap.source)").font(.system(size: 12, weight: .semibold))
+                Text("Forecast updated \(snap.updated.map { Fmt.stamp($0, snap.timeZone) } ?? "—") · \(snap.office ?? (snap.usesNWS ? "NWS" : "global models"))").font(.system(size: 12))
             }.foregroundStyle(.white.opacity(0.7)).padding(.top, 12).accessibilityIdentifier("footer")
         }
     }

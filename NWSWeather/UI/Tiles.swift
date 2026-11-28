@@ -311,11 +311,11 @@ struct StationTile: View {
     let snap: WeatherSnapshot, pid: String
     var body: some View {
         let c = snap.current
-        Tile(id: "\(pid).station", icon: "antenna.radiowaves.left.and.right", title: "Observation", kind: .station) {
-            Text(c.stationId ?? "Forecast model").font(.system(size: 26, weight: .semibold))
+        Tile(id: "\(pid).station", icon: snap.usesNWS ? "antenna.radiowaves.left.and.right" : "globe", title: snap.usesNWS ? "Observation" : "Source", kind: .station) {
+            Text(c.stationId ?? (snap.usesNWS ? "Forecast model" : "Open-Meteo")).font(.system(size: 26, weight: .semibold))
             Text(c.stationName ?? "No nearby station report").font(.system(size: 13)).foregroundStyle(.white.opacity(0.75)).lineLimit(2)
             Spacer(minLength: 0)
-            Note(text: c.observedAt.map { "Observed \(Fmt.rel($0)). Forecast office \(snap.office ?? "")." } ?? "Using the NWS hourly forecast for current conditions.")
+            Note(text: !snap.usesNWS ? "Blended national weather models, updated \(c.observedAt.map(Fmt.rel) ?? "recently")." : c.observedAt.map { "Observed \(Fmt.rel($0)). Forecast office \(snap.office ?? "")." } ?? "Using the NWS hourly forecast for current conditions.")
         }
     }
 }

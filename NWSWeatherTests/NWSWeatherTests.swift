@@ -216,6 +216,41 @@ final class NWSWeatherTests: XCTestCase {
         XCTAssertEqual(e.stats.landers, 0, "particles from the previous place are gone")
         XCTAssertEqual(e.stats.falling, 0)
     }
+    // MARK: International (Open-Meteo)
+    func testOpenMeteoMapping() throws {
+        let t0 = 1_800_000_000.0   // arbitrary instant
+        let json = """
+        {"timezone":"Europe/Paris","utc_offset_seconds":3600,
+         "current":{"time":\(t0),"temperature_2m":10.0,"relative_humidity_2m":80,"apparent_temperature":8.0,"is_day":1,"weather_code":61,"pressure_msl":1012.0,"wind_speed_10m":20.0,"wind_direction_10m":270,"wind_gusts_10m":35.0},
+         "hourly":{"time":[\(t0),\(t0+3600),\(t0+7200)],"temperature_2m":[10,11,12],"relative_humidity_2m":[80,78,70],"dew_point_2m":[6,6,5],"apparent_temperature":[8,9,10],
+                   "precipitation_probability":[60,40,10],"precipitation":[0.5,0.2,0],"snowfall":[0,0,0],"weather_code":[61,3,0],"cloud_cover":[100,90,10],"visibility":[10000,12000,20000],
+                   "is_day":[1,1,1],"wind_speed_10m":[20,18,15],"wind_direction_10m":[270,270,260],"wind_gusts_10m":[35,30,25]},
+         "daily":{"time":[\(t0 - 36000)],"weather_code":[61],"temperature_2m_max":[12],"temperature_2m_min":[4],"precipitation_probability_max":[60],
+                  "sunrise":[\(t0 - 20000)],"sunset":[\(t0 + 20000)],"wind_speed_10m_max":[25],"wind_direction_10m_dominant":[270]}}
+        """
+        let r = try JSONDecoder().decode(OpenMeteo.Response.self, from: Data(json.utf8))
+        let snap = try OpenMeteo.snapshot(from: r, lat: 48.85, lon: 2.35, name: "Paris", now: Date(timeIntervalSince1970: t0 + 100))
+        XCTAssertEqual(snap.current.tempF, 50, accuracy: 0.01)
+        XCTAssertEqual(snap.current.text, "Light Rain"); XCTAssertGreaterThan(snap.current.wx.rain, 0)
+        XCTAssertEqual(snap.current.windMph, 20 * 0.621371, accuracy: 0.01)
+        XCTAssertEqual(snap.current.pressurePa ?? 0, 101200, accuracy: 1)
+        XCTAssertFalse(snap.hourly.isEmpty); XCTAssertEqual(snap.hourly.first?.tempF ?? 0, 50, accuracy: 0.1)
+        XCTAssertNotNil(snap.grid.value("skyCover", at: Date(timeIntervalSince1970: t0 + 3700)))
+        XCTAssertFalse(snap.days.isEmpty); XCTAssertTrue(snap.alerts.isEmpty)
+        XCTAssertEqual(snap.timeZone.identifier, "Europe/Paris")
+        XCTAssertFalse(snap.usesNWS); XCTAssertNil(snap.radarStation)
+    }
+    func testProviderRouting() {
+        var paris = Place(name: "Paris", state: "France", lat: 48.85, lon: 2.35); paris.countryCode = "FR"
+        XCTAssertFalse(paris.usesNWS)
+        var sanJuan = Place(name: "San Juan", state: "Puerto Rico", lat: 18.4, lon: -66.1); sanJuan.countryCode = "PR"
+        XCTAssertTrue(sanJuan.usesNWS, "U.S. territories stay on the NWS")
+        XCTAssertTrue(Place(name: "Chicago", state: "IL", lat: 41.9, lon: -87.6).usesNWS)
+        XCTAssertTrue(Place(name: "Chicago", state: "IL", lat: 41.9, lon: -87.6).isFromUSList)
+        XCTAssertEqual(OpenMeteo.text(code: 0, isDay: false), "Clear")
+        XCTAssertGreaterThan(WX.classify(OpenMeteo.text(code: 75, isDay: true)).snow, 0.9)
+        XCTAssertTrue(WX.classify(OpenMeteo.text(code: 95, isDay: true)).thunder)
+    }
     func testHiddenSurfaceIsNotRegistered() {
         // The compact pill is only a surface while it is visible (no ghost snow pile on a view that does not exist).
         let e = FXEngine()

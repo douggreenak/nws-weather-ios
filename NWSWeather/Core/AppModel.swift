@@ -51,6 +51,10 @@ final class AppModel {
         if let data = d.data(forKey: "places"), let p = try? JSONDecoder().decode([Place].self, from: data) { list = p }
         // Test/demo hook: -demoPlace "Anchorage"
         if let demo = d.string(forKey: "demoPlace"), let c = Cities.all.first(where: { $0.name == demo }) { list = [c] }
+        // Demo hook: -demoPlaceIntl "Tokyo|JP|35.6762|139.6503|Japan"
+        if let spec = d.string(forKey: "demoPlaceIntl")?.split(separator: "|").map(String.init), spec.count >= 4, let la = Double(spec[2]), let lo = Double(spec[3]) {
+            var p = Place(name: spec[0], state: spec.count > 4 ? spec[4] : "", lat: la, lon: lo); p.countryCode = spec[1]; list = [p]
+        }
         if list.isEmpty { list = [Cities.all.first(where: { $0.name == "Chicago" })!] }
         // Demo hook: -demoPlaces "Anchorage,Seattle,Miami" -demoSelect Seattle
         if let names = d.string(forKey: "demoPlaces") {
@@ -86,13 +90,13 @@ final class AppModel {
         loading.insert(place.id); errors[place.id] = nil
         defer { loading.remove(place.id) }
         // Show the last forecast from disk straight away; the fresh one replaces it when it arrives.
-        if snapshots[place.id] == nil, var cached = try? await client.loadSnapshot(lat: place.lat, lon: place.lon, cacheOnly: true) {
+        if snapshots[place.id] == nil, var cached = try? await fetchSnapshot(place, cacheOnly: true) {
             cached.fetchedAt = .distantPast      // shown immediately, but still due a refresh
             if snapshots[place.id] == nil { snapshots[place.id] = cached; now = Date() }
         }
         do {
             if force { await client.clearCache() }
-            let snap = try await client.loadSnapshot(lat: place.lat, lon: place.lon)
+            let snap = try await fetchSnapshot(place)
             snapshots[place.id] = snap
             now = Date()
             // A GPS place takes the NWS-reported nearest city as its name.
@@ -103,6 +107,15 @@ final class AppModel {
         } catch {
             errors[place.id] = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
+    }
+
+    /// U.S. places use only the NWS. Other countries use Open-Meteo, as does any place of unknown country that the NWS reports as out of its coverage.
+    func fetchSnapshot(_ place: Place, cacheOnly: Bool = false) async throws -> WeatherSnapshot {
+        if place.usesNWS {
+            do { return try await client.loadSnapshot(lat: place.lat, lon: place.lon, cacheOnly: cacheOnly) }
+            catch NWSError.outOfCoverage where place.countryCode == nil && !place.isFromUSList { }
+        }
+        return try await OpenMeteo.loadSnapshot(lat: place.lat, lon: place.lon, name: place.name, cacheOnly: cacheOnly)
     }
 
     func refreshSelected(force: Bool = true) { let p = selectedPlace; Task { await load(p, force: force) } }
@@ -117,7 +130,8 @@ final class AppModel {
 
     func loadQuick(_ place: Place) async {
         if let s = snapshots[place.id] { quick[place.id] = (s.current.tempF, s.current.wx, Astro.sunAltitude(Date(), lat: place.lat, lon: place.lon) > -1); return }
-        if let q = await client.quickLook(lat: place.lat, lon: place.lon) { quick[place.id] = q }
+        if place.usesNWS, let q = await client.quickLook(lat: place.lat, lon: place.lon) { quick[place.id] = q }
+        else if let q = await OpenMeteo.quickLook(lat: place.lat, lon: place.lon) { quick[place.id] = q }
     }
 
     // MARK: Places

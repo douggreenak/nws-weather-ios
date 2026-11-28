@@ -48,7 +48,9 @@ All effects are drawn by a custom engine (`NWSWeather/FX`) on two `Canvas` layer
 | **Shake the phone** | Clears snow, rain and icicles from every card, with falling chunks. Precipitation keeps collecting afterwards. |
 | Other | Lightning flashes, fog, haze, wind-slanted precipitation with gusts, and adaptive frame rate (lower in calm weather, paused behind sheets, reduced in Low Power Mode). |
 
-## Data sources (NWS only)
+## Data sources
+
+**United States and territories (US, PR, GU, VI, AS, MP): National Weather Service only.** Places elsewhere use Open-Meteo (see below).
 
 | Data | Source |
 |---|---|
@@ -57,8 +59,15 @@ All effects are drawn by a custom engine (`NWSWeather/FX`) on two `Canvas` layer
 | Radar mosaics | NOAA/NCEP GeoServer WMS (`opengeo.ncep.noaa.gov`) |
 | Sunrise, sunset, sun altitude, moon phase | computed on-device |
 
-Apple MapKit is used only for the base map under the radar and to look up place names; no weather data comes from Apple
-or any other provider.
+Apple MapKit is used only for the base map under the radar and to look up U.S. place names; no weather data comes from Apple.
+
+### International cities
+
+The NWS covers only the U.S. and its territories. For cities in other countries (search any city worldwide) the app uses
+[Open-Meteo](https://open-meteo.com), a free key-less service that blends the national weather models (ECMWF, DWD ICON, GFS,
+Météo-France, JMA and others), for forecasts and for city search. Only the city's coordinates are sent. Current conditions,
+hourly and 8-day forecasts, charts, sun and moon all work; alerts, forecast discussions and radar are U.S.-only. U.S. places
+never touch Open-Meteo.
 
 ## Architecture
 
