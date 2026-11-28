@@ -176,11 +176,11 @@ final class FXEngine {
     private func addSnow(_ s: FXSurface, _ st: Surf, x: Double, amount: Double) {
         let i0 = (x - s.rect.minX) / s.rect.width * Double(st.cols)
         let maxH = 5 + 8 * clamp(cur.snow * 1.3)
-        for d in -4...4 {
+        for d in -2...2 {
             let i = Int(i0.rounded()) + d
             guard i >= 0, i < st.cols else { continue }
-            let g = exp(-Double(d * d) / 6)
-            let cap = maxH * st.noise[i] * env(s, s.rect.minX + (Double(i) + 0.5) / Double(st.cols) * s.rect.width)
+            let g = exp(-Double(d * d) / 2.2)
+            let cap = maxH * (0.8 + 0.2 * st.noise[i]) * env(s, s.rect.minX + (Double(i) + 0.5) / Double(st.cols) * s.rect.width)
             st.snow[i] = min(cap, st.snow[i] + amount * g * speed)
         }
     }
@@ -237,7 +237,7 @@ final class FXEngine {
             // snow slides off when the tile is moving (scrolling) and everything lets go on a shake
             let dy = st.prevY.map { Double(s.rect.minY) - $0 } ?? 0; st.prevY = Double(s.rect.minY)
             let sv = dt > 0 ? abs(dy) / dt : 0
-            let shed = shakeRequested ? 1.0 : clamp((sv - 140) / 2200) * 0.5
+            let shed = shakeRequested ? 1.0 : 0.0; _ = sv
             if shed > 0.01 { shedSnow(s, st, fraction: shed, vy: dt > 0 ? dy / dt * 0.15 : 0, all: shakeRequested) }
             if shakeRequested { breakIcicles(s, st); st.wet = 0; st.runners.removeAll(); for k in st.drips.indices { st.drips[k].size = 0 } }
             // icicles grow when it is freezing (faster while there is meltwater), shrink and drip when it thaws
@@ -330,7 +330,11 @@ final class FXEngine {
         while i < landers.count {
             var p = landers[i]
             guard let s = byID[p.id] else { landers.remove(at: i); continue }
-            let ty = edgeY(s, p.tx)
+            var ty = edgeY(s, p.tx)
+            if !p.rain, let st = states[s.id] {
+                let c = min(max(Int((p.x - Double(s.rect.minX)) / Double(s.rect.width) * Double(st.cols)), 0), st.cols - 1)
+                ty = edgeY(s, p.x) - st.snow[c] * 0.9
+            }
             if p.rain {
                 p.y += p.v * dt; p.x += slant * dt * 0.9
                 if p.y >= ty {
@@ -340,7 +344,7 @@ final class FXEngine {
                 }
             } else {
                 p.y += p.v * dt; p.p += dt * (1.2 + 2.4 / p.r); p.x += (sin(p.p) * (15 - p.r * 2.4) + slant * 0.25 + gust * 14) * dt
-                if p.y >= ty - 1 {
+                if p.y >= ty {
                     if cur.rain < 0.3 || Double.random(in: 0...1) < 0.3 { addSnow(s, state(for: s), x: min(max(p.x, Double(s.rect.minX + s.radius * 0.7)), Double(s.rect.maxX - s.radius * 0.7)), amount: p.r * 0.5 + 0.2) }
                     landers.remove(at: i); continue
                 }

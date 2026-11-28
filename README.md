@@ -41,8 +41,7 @@ All effects are drawn by a custom engine (`NWSWeather/FX`) on two `Canvas` layer
 
 | Condition | What happens |
 |---|---|
-| Snow | Flakes wobble down (small ones drift more) and settle into a per-column height-map pile that slumps, smooths and is capped. Piles are anchored under the card's top edge and follow it while scrolling. |
-| Scrolling | Snow slides off moving cards in clumps that fall, puff into powder and re-land on the card below. |
+| Snow | Flakes wobble down (small ones drift more) and settle exactly where they land, building a per-column height-map pile that slumps, smooths and is capped. Piles are anchored under the card's top edge and follow it while scrolling. |
 | Rain | Drops splash on card tops, bead on the glass, merge into bigger faster runners, run down with trails and drip off the bottom onto the next card. |
 | Cold | When it is near or below freezing, icicles grow from card bottoms (faster when wet), and break/drip when it thaws. Wet snow turns to slush. |
 | **Shake the phone** | Clears snow, rain and icicles from every card, with falling chunks. Precipitation keeps collecting afterwards. |
