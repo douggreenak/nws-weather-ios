@@ -123,6 +123,7 @@ final class FXEngine {
         apply(s); cur = tgt
         landers.removeAll(); drops.removeAll(); chunks.removeAll(); dust.removeAll()
         flash = 0; nextBolt = t + 6
+        frostLevel = 0
     }
 
     // Simulation state
@@ -140,6 +141,7 @@ final class FXEngine {
     /// Sideways gravity from the phone's tilt, −1 (left edge down) … 1 (right edge down). Set from the motion sensor.
     var tilt = 0.0
     private var tiltS = 0.0
+    private var frostLevel = 0.0
     /// Shake the phone: knock snow off the tiles. Precipitation keeps collecting afterwards.
     func shake() { shakeRequested = true }
     private var gust: Double { sin(t * 0.7) * 0.5 + sin(t * 1.9 + 1) * 0.3 + sin(t * 4.1) * 0.2 }
@@ -201,6 +203,10 @@ final class FXEngine {
         tiltS += (max(-1, min(1, abs(tilt) < 0.05 ? 0 : tilt)) - tiltS) * min(1, dt * 7)
         e(&cur.wind, tgt.wind); e(&cur.windX, tgt.windX); e(&cur.thunder, tgt.thunder); e(&cur.day, tgt.day); e(&cur.night, tgt.night); e(&cur.cold, tgt.cold)
         guard mode != .off else { return }
+        // frost advances with time, not with what is visible: all tiles start together and grow at the same pace
+        let ft = min(1, cur.cold * 1.5)
+        if frostLevel < ft { frostLevel = min(ft, frostLevel + dt * 0.03 * max(1, speed * 0.5)) }
+        else if frostLevel > ft { frostLevel = max(ft, frostLevel - dt * (cur.cold < 0.01 ? 0.05 : 0.01)) }
         simulateFront(dt)
     }
 
@@ -296,7 +302,9 @@ final class FXEngine {
 
         let gx = tiltS * 1500, gyAcc = 1900 * max(0.3, 1 - 0.55 * tiltS * tiltS)
         gAcc = (gx, gyAcc)
-        var splashing = 0, frosting = 0, beadsN = 0, maxFrost = 0.0
+        var splashing = 0, beadsN = 0
+        let frostTgt = min(1, cur.cold * 1.5), maxFrost = frostLevel
+        let frosting = abs(frostLevel - frostTgt) > 0.002 ? 1 : 0
         for s in S {
             let st = state(for: s)
             let w = Double(s.rect.width), h = Double(s.rect.height)
@@ -306,14 +314,10 @@ final class FXEngine {
             }
 
             // frost creeps in from the edges while it is freezing and melts away when it warms up
-            let frostTgt = min(1, cur.cold * 1.5)
-            if st.frost < frostTgt { st.frost = min(frostTgt, st.frost + dt * 0.03 * max(1, speed * 0.5)) }
-            else if st.frost > frostTgt { st.frost = max(frostTgt, st.frost - dt * (cur.cold < 0.01 ? 0.05 : 0.01)) }
-            if abs(st.frost - frostTgt) > 0.002 { frosting += 1 }
+            st.frost = frostLevel      // one shared level, so every tile frosts at the same rate whether or not it is on screen
             if st.frost > 0.01, st.frostArt == nil || abs(st.frostArt!.size.width - s.rect.width) > 1 || abs(st.frostArt!.size.height - s.rect.height) > 1 {
                 st.frostArt = FrostArt(size: s.rect.size, radius: Double(s.radius))
             }
-            maxFrost = max(maxFrost, st.frost)
 
             if rainK > 0.02 {
                 var n = w / 100 * 9 * pow(rainK, 1.15) * dt
