@@ -8,6 +8,7 @@ struct LocationPage: View {
     var openAlert: (WeatherAlert) -> Void
     var openDiscussion: () -> Void
     var openDetail: (DetailKind) -> Void
+    @State private var scrollPos = ScrollPosition(edge: .top)
 
     private var pid: String { place.id.uuidString.prefix(8).lowercased() }
     private var wide: Bool { hsc == .regular }
@@ -25,7 +26,13 @@ struct LocationPage: View {
                 .padding(.horizontal, 14).padding(.bottom, 50)
                 .frame(maxWidth: .infinity)
             }
+            .scrollPosition($scrollPos)
             .scrollIndicators(.hidden)
+            // Choosing a place always shows it from the top (never left part-way down by layout changes while it loads).
+            .onChange(of: model.selectedID) { _, id in if id == place.id, UserDefaults.standard.string(forKey: "scrollTo") == nil { scrollPos.scrollTo(edge: .top) } }
+            .onChange(of: model.snapshots[place.id] == nil) { _, _ in
+                if place.id == model.selectedID, UserDefaults.standard.string(forKey: "scrollTo") == nil { scrollPos.scrollTo(edge: .top) }
+            }
             .environment(\.openDetail, openDetail)
             .refreshable { await model.load(place, force: true) }
             .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, y in onScroll(y) }
