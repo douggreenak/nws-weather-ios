@@ -42,7 +42,10 @@ struct RootView: View {
             model.fx.switchPlace(model.sky(for: model.selectedPlace))
             withAnimation(.snappy) { pageID = id }; Task { await model.load(model.selectedPlace) } }
         .onChange(of: pageID) { _, id in if let id, id != model.selectedID { model.selectedID = id } }
-        .onChange(of: scenePhase) { _, p in if p == .active { model.loadAllStale() } }
+        .onChange(of: scenePhase) { _, p in if p == .active { model.loadAllStale(); model.applyPendingSelection() } }
+        .onOpenURL { url in
+            if url.scheme == "nwsweather", url.host == "place", let id = UUID(uuidString: url.lastPathComponent), model.places.contains(where: { $0.id == id }) { model.selectedID = id }
+        }
         .task {
             pageID = model.selectedID
             model.fx.snap()

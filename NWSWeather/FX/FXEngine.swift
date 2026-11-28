@@ -714,8 +714,6 @@ final class FXEngine {
     }
 }
 
-@inline(__always) func clamp(_ v: Double, _ a: Double = 0, _ b: Double = 1) -> Double { max(a, min(b, v)) }
-@inline(__always) func smooth(_ t: Double) -> Double { t * t * (3 - 2 * t) }
 
 
 // MARK: - Pre-rendered cloud sprites

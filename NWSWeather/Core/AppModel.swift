@@ -1,5 +1,6 @@
 import SwiftUI
 import Observation
+import WidgetKit
 
 enum EffectsMode: String, CaseIterable, Identifiable { case full = "Full", reduced = "Reduced", off = "Off"; var id: String { rawValue } }
 enum SimTime: String, CaseIterable, Identifiable {
@@ -20,8 +21,8 @@ struct SkyState: Equatable {
 final class AppModel {
     // Persistent
     var places: [Place] { didSet { savePlaces() } }
-    var selectedID: UUID
-    var units = Units() { didSet { UserDefaults.standard.set(units.temp.rawValue, forKey: "unit.temp"); UserDefaults.standard.set(units.system.rawValue, forKey: "unit.system") } }
+    var selectedID: UUID { didSet { SharedStore.saveSelected(selectedID) } }
+    var units = Units() { didSet { SharedStore.saveUnits(units) } }
     var effects: EffectsMode { didSet { UserDefaults.standard.set(effects.rawValue, forKey: "effects") } }
 
     // Runtime
@@ -62,6 +63,7 @@ final class AppModel {
             if !l.isEmpty { list = l }
         }
         places = list
+        SharedStore.savePlaces(list); SharedStore.saveSelected(list.first(where: { $0.name == d.string(forKey: "demoSelect") })?.id ?? list[0].id)
         selectedID = list.first(where: { $0.name == d.string(forKey: "demoSelect") })?.id ?? list[0].id
         effects = EffectsMode(rawValue: d.string(forKey: "effectsMode") ?? d.string(forKey: "effects") ?? "") ?? (UIAccessibility.isReduceMotionEnabled ? .reduced : .full)
 
@@ -80,6 +82,7 @@ final class AppModel {
 
     private func savePlaces() {
         if let d = try? JSONEncoder().encode(places) { UserDefaults.standard.set(d, forKey: "places") }
+        SharedStore.savePlaces(places)
     }
 
     // MARK: Loading
@@ -109,13 +112,13 @@ final class AppModel {
         }
     }
 
-    /// U.S. places use only the NWS. Other countries use Open-Meteo, as does any place of unknown country that the NWS reports as out of its coverage.
-    func fetchSnapshot(_ place: Place, cacheOnly: Bool = false) async throws -> WeatherSnapshot {
-        if place.usesNWS {
-            do { return try await client.loadSnapshot(lat: place.lat, lon: place.lon, cacheOnly: cacheOnly) }
-            catch NWSError.outOfCoverage where place.countryCode == nil && !place.isFromUSList { }
-        }
-        return try await OpenMeteo.loadSnapshot(lat: place.lat, lon: place.lon, name: place.name, cacheOnly: cacheOnly)
+    func fetchSnapshot(_ place: Place, cacheOnly: Bool = false) async throws -> WeatherSnapshot { try await WeatherLoader.snapshot(for: place, cacheOnly: cacheOnly) }
+
+    /// A Shortcut asked the app to open a particular location.
+    func applyPendingSelection() {
+        guard let id = SharedStore.pendingSelect else { return }
+        SharedStore.pendingSelect = nil
+        if places.contains(where: { $0.id == id }) { selectedID = id }
     }
 
     func refreshSelected(force: Bool = true) { let p = selectedPlace; Task { await load(p, force: force) } }

@@ -48,6 +48,16 @@ All effects are drawn by a custom engine (`NWSWeather/FX`) on two `Canvas` layer
 | **Shake the phone** | Clears snow, rain and icicles from every card, with falling chunks. Precipitation keeps collecting afterwards. |
 | Other | Lightning flashes, fog, haze, wind-slanted precipitation with gusts, and adaptive frame rate (lower in calm weather, paused behind sheets, reduced in Low Power Mode). |
 
+## Widgets and Shortcuts
+
+- **Widgets:** small, medium and large Home Screen widgets plus Lock Screen circular, rectangular and inline widgets. Long-press
+  a widget → *Edit Widget* to pick any saved location (default: the one selected in the app). Widgets refresh about every 30
+  minutes and step through the hourly forecast in between. Tapping one opens that location. U.S. places load from the NWS only.
+- **Shortcuts / Siri:** *Get Current Weather*, *Get Temperature* (a number for automations), *Get Forecast* (1–7 days),
+  *Will It Rain or Snow?* (true/false) and *Open Location*, each for any saved location. Try "What's the weather in Weather".
+- Widgets and Shortcuts read the saved locations through the App Group `group.app.nwsweather.NWSWeather`. Change the group
+  and bundle identifiers in `project.yml` to your own team's before running on a device.
+
 ## Data sources
 
 **United States and territories (US, PR, GU, VI, AS, MP): National Weather Service only.** Places elsewhere use Open-Meteo (see below).

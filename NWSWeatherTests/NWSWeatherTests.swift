@@ -240,6 +240,25 @@ final class NWSWeatherTests: XCTestCase {
         XCTAssertEqual(snap.timeZone.identifier, "Europe/Paris")
         XCTAssertFalse(snap.usesNWS); XCTAssertNil(snap.radarStation)
     }
+    func testWidgetAndSummary() throws {
+        let t0 = 1_800_000_000.0
+        let json = """
+        {"timezone":"Asia/Tokyo","utc_offset_seconds":32400,
+         "current":{"time":\(t0),"temperature_2m":20.0,"relative_humidity_2m":50,"apparent_temperature":19.0,"is_day":1,"weather_code":63,"pressure_msl":1010.0,"wind_speed_10m":10.0,"wind_direction_10m":90,"wind_gusts_10m":20.0},
+         "hourly":{"time":[\(t0),\(t0+3600)],"temperature_2m":[20,21],"weather_code":[63,3],"precipitation_probability":[80,20],"is_day":[1,1]},
+         "daily":{"time":[\(t0 - 36000)],"weather_code":[63],"temperature_2m_max":[22],"temperature_2m_min":[12],"precipitation_probability_max":[80],"sunrise":[\(t0 - 20000)],"sunset":[\(t0 + 20000)]}}
+        """
+        let r = try JSONDecoder().decode(OpenMeteo.Response.self, from: Data(json.utf8))
+        let snap = try OpenMeteo.snapshot(from: r, lat: 35.68, lon: 139.65, name: "Tokyo", now: Date(timeIntervalSince1970: t0 + 60))
+        let u = Units()
+        let text = snap.summary(units: u, place: "Tokyo")
+        XCTAssertTrue(text.contains("68°") && text.contains("Tokyo") && text.contains("80%"), text)
+        XCTAssertEqual(snap.precipOutlook().pop, 80); XCTAssertTrue(snap.forecastText(units: u, days: 1).contains("high 72°"))
+        let place = Place(name: "Tokyo", state: "Japan", lat: 35.68, lon: 139.65)
+        let w = WidgetWeather(snap, place: place, units: u, at: Date(timeIntervalSince1970: t0 + 60))
+        XCTAssertEqual(w.name, "Tokyo"); XCTAssertFalse(w.hourly.isEmpty); XCTAssertEqual(w.source, "Open-Meteo")
+        XCTAssertEqual(PlaceEntity(place).title, "Tokyo")
+    }
     func testProviderRouting() {
         var paris = Place(name: "Paris", state: "France", lat: 48.85, lon: 2.35); paris.countryCode = "FR"
         XCTAssertFalse(paris.usesNWS)

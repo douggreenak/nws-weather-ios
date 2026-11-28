@@ -5,7 +5,7 @@ struct NWSWeatherApp: App {
     @State private var model = AppModel()
     var body: some Scene {
         WindowGroup {
-            RootView().environment(model)
+            if UserDefaults.standard.bool(forKey: "widgetGallery") { WidgetGallery() } else { RootView().environment(model) }
         }
     }
 }

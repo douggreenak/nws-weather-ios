@@ -16,7 +16,15 @@ targets:
   NWSWeather:
     type: application
     platform: iOS
-    sources: [NWSWeather]
+    sources:
+      - NWSWeather
+      - NWSWeatherWidget/WidgetViews.swift
+    dependencies:
+      - target: NWSWeatherWidget
+    entitlements:
+      path: NWSWeather/NWSWeather.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.nwsweather.NWSWeather]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.nwsweather.NWSWeather
@@ -29,12 +37,48 @@ targets:
       properties:
         CFBundleDisplayName: Weather
         UILaunchScreen: {}
+        CFBundleURLTypes: [{CFBundleURLName: app.nwsweather, CFBundleURLSchemes: [nwsweather]}]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         NSLocationWhenInUseUsageDescription: Weather uses your location to show National Weather Service forecasts for where you are.
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         ITSAppUsesNonExemptEncryption: false
+  NWSWeatherWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - NWSWeatherWidget
+      - NWSWeather/Core/NWSClient.swift
+      - NWSWeather/Core/Models.swift
+      - NWSWeather/Core/OpenMeteo.swift
+      - NWSWeather/Core/WeatherData.swift
+      - NWSWeather/Core/Places.swift
+      - NWSWeather/Core/Condition.swift
+      - NWSWeather/Core/Units.swift
+      - NWSWeather/Core/Astro.swift
+      - NWSWeather/Core/RadarRegion.swift
+      - NWSWeather/Core/SkyTheme.swift
+      - NWSWeather/Core/WeatherLoader.swift
+      - NWSWeather/Core/SharedStore.swift
+      - NWSWeather/Core/PlaceEntity.swift
+      - NWSWeather/Core/WidgetModel.swift
+    entitlements:
+      path: NWSWeatherWidget/NWSWeatherWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.nwsweather.NWSWeather]
+    info:
+      path: NWSWeatherWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Weather
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.nwsweather.NWSWeather.Widget
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+        GENERATE_INFOPLIST_FILE: NO
   NWSWeatherTests:
     type: bundle.unit-test
     platform: iOS
