@@ -169,8 +169,7 @@ final class AppModel {
         var windX = 0.0
         if let deg = snap?.current.windDeg, let mph = snap?.current.windMph { windX = -sin(deg * .pi / 180) * min(1, mph / 25) }
         if let sim { wx = WX.scenario(sim); if windX == 0 { windX = 0.35 } }
-        var temp = snap?.current.tempF ?? 50
-        if let sim { switch sim { case .snow, .lightSnow, .blizzard, .sleet: temp = min(temp, 22); case .freezingRain: temp = min(temp, 28); default: break } }
+        let temp = snap?.current.tempF ?? 50     // the temperature shown on screen, so icicles only appear when it is actually freezing
         return SkyState(wx: wx, altitude: alt, windX: windX, tempF: temp)
     }
 }

@@ -45,7 +45,7 @@ final class FXEngine {
         let w = s.wx
         tgt = P(sky: w.sky, rain: w.rain, snow: w.snow, ice: w.ice, fog: w.fog, haze: w.haze, wind: w.wind, windX: s.windX,
                 thunder: w.thunder ? 1 : 0,
-                day: smooth(clamp((s.altitude + 2) / 10)), night: clamp((-s.altitude - 4) / 8), cold: clamp((33 - s.tempF) / 12))
+                day: smooth(clamp((s.altitude + 2) / 10)), night: clamp((-s.altitude - 4) / 8), cold: s.tempF < 32 ? clamp((32 - s.tempF) / 8 + 0.15) : 0)
     }
     func snap() { cur = tgt }
 
@@ -245,7 +245,7 @@ final class FXEngine {
             for k in st.icicles.indices {
                 let tgt = st.icicles[k].target * cur.cold
                 let wetBoost = (st.wet > 0.05 || cur.snow > 0.05 || cur.rain > 0.05) ? 4.0 : 1.0
-                let rate = (cur.cold > 0.05 ? 0.02 * wetBoost : 0.12) * speed
+                let rate = (cur.cold > 0.05 ? 0.02 * wetBoost : 0.6) * speed
                 st.icicles[k].len += (tgt - st.icicles[k].len) * min(1, dt * rate)
                 if cur.cold < 0.05, st.icicles[k].len > 2, Double.random(in: 0...1) < dt * 0.5 {
                     drops.append(Drop(x: Double(s.rect.minX + s.radius) + st.icicles[k].u * Double(s.rect.width - s.radius * 2) + st.icicles[k].len * st.icicles[k].lean, y: bottomY + st.icicles[k].len, v: 15, r: .random(in: 1.7...2.5), from: s.id))
@@ -625,7 +625,7 @@ final class FXEngine {
             ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.35 - hr, y: cy - r * 0.3 - hr, width: hr * 2, height: hr * 2)), with: .color(.white.opacity(0.9)))
         }
 
-        for ic in st.icicles where ic.len > 1.2 {
+        for ic in st.icicles where ic.len > 1.2 && cur.cold > 0.01 {
             let x = Double(s.rect.minX + s.radius) + ic.u * Double(s.rect.width - s.radius * 2), len = ic.len, w = ic.w * min(1, len / 7 + 0.35)
             let tipX = x + len * ic.lean
             var p = Path()
