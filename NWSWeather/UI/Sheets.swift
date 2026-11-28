@@ -24,12 +24,20 @@ struct LocationsSheet: View {
                         .onDelete { idx in for i in idx { model.remove(model.places[i]) } }
                         .onMove { from, to in model.places.move(fromOffsets: from, toOffset: to) }
                     }
+                    if let ref = model.referencePoint {
+                        Section("Nearby Places") {
+                            ForEach(nearby(ref)) { p in
+                                Button { model.add(p); dismiss() } label: { placeRow(p) }
+                                    .accessibilityIdentifier("nearby.\(p.name).\(p.state)")
+                            }
+                        }
+                    }
                 } else {
-                    let local = Cities.search(query)
+                    let local = Cities.search(query, near: model.referencePoint)
                     let results = local + found.filter { f in !local.contains { $0.name == f.name && $0.state == f.state } }
                     Section(results.isEmpty ? (searching ? "Searching…" : "No matches") : "Results") {
                         ForEach(results) { p in
-                            Button { model.add(p); dismiss() } label: { HStack { Text(p.name); Spacer(); Text(p.state).foregroundStyle(.secondary) } }
+                            Button { model.add(p); dismiss() } label: { placeRow(p) }
                                 .accessibilityIdentifier("result.\(p.name).\(p.state)")
                         }
                         if results.isEmpty { if !searching { Text("Search U.S. cities and towns, or enter coordinates like “61.2, -149.9”.").font(.footnote).foregroundStyle(.secondary) } }
@@ -64,6 +72,24 @@ struct LocationsSheet: View {
             if !out.contains(where: { $0.name == name && $0.state == st }) { out.append(Place(name: name, state: st, lat: pm.coordinate.latitude, lon: pm.coordinate.longitude)) }
         }
         found = out
+    }
+
+    private func nearby(_ ref: (lat: Double, lon: Double)) -> [Place] {
+        Cities.nearest(to: ref, count: 40).filter { c in !model.places.contains { abs($0.lat - c.lat) < 0.02 && abs($0.lon - c.lon) < 0.02 } }.prefix(20).map { $0 }
+    }
+
+    private func placeRow(_ p: Place) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(p.name)
+                if let ref = model.referencePoint, !p.state.isEmpty {
+                    let mi = Cities.miles(ref.lat, ref.lon, p.lat, p.lon)
+                    Text(model.units.system == .imperial ? "\(Int(mi.rounded())) mi away" : "\(Int((mi * 1.609344).rounded())) km away").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Text(p.state).foregroundStyle(.secondary)
+        }
     }
 
     private func row(_ p: Place) -> some View {

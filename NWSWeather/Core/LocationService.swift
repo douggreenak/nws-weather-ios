@@ -7,6 +7,8 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     override init() { super.init(); mgr.delegate = self; mgr.desiredAccuracy = kCLLocationAccuracyKilometer }
 
+    var isAuthorized: Bool { mgr.authorizationStatus == .authorizedWhenInUse || mgr.authorizationStatus == .authorizedAlways }
+
     func requestOnce() async throws -> CLLocation {
         switch mgr.authorizationStatus {
         case .denied, .restricted: throw NWSError.network("Location access is turned off. Enable it in Settings > Privacy > Location Services, or search for a city instead.")

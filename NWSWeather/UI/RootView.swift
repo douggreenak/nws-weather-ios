@@ -54,6 +54,7 @@ struct RootView: View {
                 default: if let d = k[s], model.selectedSnapshot != nil { sheet = .detail(d) }
                 }
             }
+            Task { await model.refreshUserCoord() }
             while !Task.isCancelled {                      // keep sun position + age labels fresh; auto-refresh
                 try? await Task.sleep(for: .seconds(60)); model.now = Date()
                 if let s = model.selectedSnapshot, Date().timeIntervalSince(s.fetchedAt) > 600 { model.refreshSelected(force: false) }

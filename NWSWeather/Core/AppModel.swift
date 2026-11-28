@@ -127,9 +127,25 @@ final class AppModel {
         if selectedID == p.id { selectedID = places[min(i, places.count - 1)].id }
     }
 
+    /// Where the user is (last GPS fix), used to sort search results by distance. Falls back to the selected place.
+    var userCoord: (lat: Double, lon: Double)? {
+        get { let d = UserDefaults.standard; return d.object(forKey: "userLat") == nil ? nil : (d.double(forKey: "userLat"), d.double(forKey: "userLon")) }
+        set { if let v = newValue { UserDefaults.standard.set(v.lat, forKey: "userLat"); UserDefaults.standard.set(v.lon, forKey: "userLon") } }
+    }
+    var referencePoint: (lat: Double, lon: Double)? {
+        if let u = userCoord { return u }
+        return places.first(where: { $0.id == selectedID }).map { ($0.lat, $0.lon) }
+    }
+    /// Refresh the reference point quietly (never triggers a permission prompt).
+    func refreshUserCoord() async {
+        guard location.isAuthorized, let loc = try? await location.requestOnce() else { return }
+        userCoord = (loc.coordinate.latitude, loc.coordinate.longitude)
+    }
+
     func useMyLocation() async {
         do {
             let loc = try await location.requestOnce()
+            userCoord = (loc.coordinate.latitude, loc.coordinate.longitude)
             var p = Place(name: "My Location", state: "", lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, isCurrentLocation: true)
             if let i = places.firstIndex(where: { $0.isCurrentLocation }) { p.id = places[i].id; places[i] = p } else { places.insert(p, at: 0) }
             selectedID = p.id

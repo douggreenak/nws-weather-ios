@@ -10,28 +10,52 @@ struct Place: Identifiable, Codable, Hashable, Sendable {
     var title: String { state.isEmpty ? name : "\(name), \(state)" }
 }
 
-/// Bundled place list (names + coordinates only) so search never needs a non-NWS service.
+/// Bundled US places (Census Gazetteer: ~32,000 cities, towns, villages and census-designated places), names + coordinates only,
+/// so searching never needs a non-NWS service. Falls back to a small built-in list if the resource is missing (unit tests).
 enum Cities {
-    static let all: [Place] = raw.split(separator: "\n").compactMap { line in
-        let f = line.split(separator: ",").map(String.init)
-        guard f.count == 4, let la = Double(f[2]), let lo = Double(f[3]) else { return nil }
-        return Place(name: f[0], state: f[1], lat: la, lon: lo)
+    static let all: [Place] = {
+        var text = raw
+        if let url = Bundle.main.url(forResource: "places", withExtension: "csv"), let t = try? String(contentsOf: url, encoding: .utf8) { text = t }
+        return text.split(separator: "\n").compactMap { line in
+            let f = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard f.count == 4, let la = Double(f[2]), let lo = Double(f[3]) else { return nil }
+            return Place(name: f[0], state: f[1], lat: la, lon: lo)
+        }
+    }()
+    private static let index: [(Place, String)] = all.map { ($0, "\($0.name), \($0.state)".lowercased()) }
+
+    /// Great-circle distance in miles.
+    static func miles(_ aLat: Double, _ aLon: Double, _ bLat: Double, _ bLon: Double) -> Double {
+        let r = 3958.8, p = Double.pi / 180
+        let dLat = (bLat - aLat) * p, dLon = (bLon - aLon) * p
+        let h = sin(dLat / 2) * sin(dLat / 2) + cos(aLat * p) * cos(bLat * p) * sin(dLon / 2) * sin(dLon / 2)
+        return 2 * r * asin(min(1, sqrt(h)))
     }
 
-    /// Search by name/state, or parse "lat, lon".
-    static func search(_ q: String) -> [Place] {
+    /// The `count` places closest to a point.
+    static func nearest(to ref: (lat: Double, lon: Double), count: Int = 25) -> [Place] {
+        Array(all.sorted { miles(ref.lat, ref.lon, $0.lat, $0.lon) < miles(ref.lat, ref.lon, $1.lat, $1.lon) }.prefix(count))
+    }
+
+    /// Search by name/state, or parse "lat, lon". Name matches that start a word come first; within each group results are
+    /// sorted by distance from `near` (alphabetical when no reference point is known).
+    static func search(_ q: String, near ref: (lat: Double, lon: Double)? = nil, limit: Int = 60) -> [Place] {
         let s = q.trimmingCharacters(in: .whitespaces).lowercased()
         guard !s.isEmpty else { return [] }
         let nums = s.split(whereSeparator: { $0 == "," || $0 == " " }).compactMap { Double($0) }
         if nums.count == 2, abs(nums[0]) <= 90, abs(nums[1]) <= 180 {
             return [Place(name: String(format: "%.3f, %.3f", nums[0], nums[1]), state: "", lat: nums[0], lon: nums[1])]
         }
-        return all.filter { "\($0.name), \($0.state)".lowercased().contains(s) || $0.state.lowercased() == s }
-            .sorted { a, b in
-                let ap = a.name.lowercased().hasPrefix(s), bp = b.name.lowercased().hasPrefix(s)
-                return ap != bp ? ap : a.name < b.name
-            }
-            .prefix(30).map { $0 }
+        var starts: [Place] = [], inside: [Place] = []
+        for (p, key) in index {
+            if key.hasPrefix(s) || key.contains(" " + s) { starts.append(p) }
+            else if key.contains(s) || p.state.lowercased() == s { inside.append(p) }
+        }
+        func order(_ l: [Place]) -> [Place] {
+            guard let ref else { return l.sorted { $0.name < $1.name } }
+            return l.sorted { miles(ref.lat, ref.lon, $0.lat, $0.lon) < miles(ref.lat, ref.lon, $1.lat, $1.lon) }
+        }
+        return Array((order(starts) + order(inside)).prefix(limit))
     }
 
     private static let raw = """

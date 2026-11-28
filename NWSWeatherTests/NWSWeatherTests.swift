@@ -169,6 +169,12 @@ final class NWSWeatherTests: XCTestCase {
         XCTAssertTrue(Cities.search("Portland").contains { $0.state == "OR" } && Cities.search("Portland").contains { $0.state == "ME" })
         XCTAssertEqual(Cities.search("61.2, -149.9").first?.lat, 61.2)
         XCTAssertTrue(Cities.search("zzzzzz").isEmpty)
+        // distance sorting: from Seattle, Portland OR is nearer than Portland ME; from Boston the reverse
+        let sea = (lat: 47.6, lon: -122.3), bos = (lat: 42.36, lon: -71.06)
+        XCTAssertEqual(Cities.search("Portland", near: sea).first?.state, "OR")
+        XCTAssertEqual(Cities.search("Portland", near: bos).first?.state, "ME")
+        XCTAssertEqual(Cities.nearest(to: bos, count: 1).first?.name, "Boston")
+        XCTAssertEqual(Cities.miles(47.6, -122.3, 47.6, -122.3), 0, accuracy: 0.01)
         XCTAssertTrue(Cities.all.allSatisfy { abs($0.lat) <= 90 && abs($0.lon) <= 180 })
     }
     func testDaysGroupNightsWithPrecedingDay() throws {
