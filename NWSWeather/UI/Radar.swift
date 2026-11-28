@@ -3,8 +3,29 @@ import MapKit
 
 // MARK: - NWS radar mosaics (NOAA/NCEP WMS) on an Apple Maps base
 
+/// Tile overlay that knows how many of its tiles are still downloading (so the map can show a loading wheel).
+class CountingTileOverlay: MKTileOverlay, @unchecked Sendable {
+    private let lock = NSLock()
+    private var inflight = 0
+    var onChange: (() -> Void)?
+    var isLoading: Bool { lock.lock(); defer { lock.unlock() }; return inflight > 0 }
+    override func loadTile(at path: MKTileOverlayPath, result: @escaping (Data?, Error?) -> Void) {
+        lock.lock(); inflight += 1; lock.unlock()
+        DispatchQueue.main.async { [weak self] in self?.onChange?() }
+        let finish: (Data?, Error?) -> Void = { [weak self] d, e in
+            result(d, e)
+            guard let self else { return }
+            self.lock.lock(); self.inflight -= 1; self.lock.unlock()
+            DispatchQueue.main.async { [weak self] in self?.onChange?() }
+        }
+        let delay = UserDefaults.standard.double(forKey: "radarDelay")      // demo/test hook: -radarDelay <seconds> slows tile loading
+        if delay > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + delay) { super.loadTile(at: path, result: finish) } }
+        else { super.loadTile(at: path, result: finish) }
+    }
+}
+
 /// Tile overlay that asks the NCEP WMS server for a transparent PNG per Web-Mercator tile.
-final class WMSRadarOverlay: MKTileOverlay {
+final class WMSRadarOverlay: CountingTileOverlay, @unchecked Sendable {
     let source: RadarSource, time: String
     init(source: RadarSource, time: String) {
         self.source = source; self.time = time
@@ -20,7 +41,7 @@ final class WMSRadarOverlay: MKTileOverlay {
 }
 
 /// NWS-style base map: NOAA's geopolitical fill, state and county lines, drawn in place of Apple's map.
-final class NWSBaseOverlay: MKTileOverlay {
+final class NWSBaseOverlay: CountingTileOverlay, @unchecked Sendable {
     init() { super.init(urlTemplate: nil); tileSize = CGSize(width: 256, height: 256); canReplaceMapContent = true }
     override func url(forTilePath path: MKTileOverlayPath) -> URL {
         let world = 20037508.342789244, n = Double(1 << path.z), size = world * 2 / n
@@ -39,6 +60,7 @@ struct RadarMap: UIViewRepresentable {
     let index: Int
     var interactive = false
     var spanMeters: Double = 450_000
+    var onLoading: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -75,11 +97,14 @@ struct RadarMap: UIViewRepresentable {
         if c.frames != frames || c.sourceKey != source {
             m.removeOverlays(m.overlays); c.renderers.removeAll()
             c.frames = frames; c.sourceKey = source
-            if base == .nws { m.addOverlay(NWSBaseOverlay(), level: .aboveLabels) }
-            c.overlays = frames.map { WMSRadarOverlay(source: source, time: $0) }
+            c.baseOverlay = nil
+            if base == .nws { let b = NWSBaseOverlay(); b.onChange = { [weak c] in c?.report() }; c.baseOverlay = b; m.addOverlay(b, level: .aboveLabels) }
+            c.overlays = frames.map { f in let o = WMSRadarOverlay(source: source, time: f); o.onChange = { [weak c] in c?.report() }; return o }
             for o in c.overlays { m.addOverlay(o, level: .aboveLabels) }
         }
+        c.onLoading = onLoading
         c.index = index
+        DispatchQueue.main.async { c.report() }
         for (i, o) in c.overlays.enumerated() { c.renderers[ObjectIdentifier(o)]?.alpha = i == index ? source.opacity : 0 }
         if c.centerKey != "\(center.latitude),\(center.longitude)" {
             c.centerKey = "\(center.latitude),\(center.longitude)"
@@ -92,6 +117,16 @@ struct RadarMap: UIViewRepresentable {
     final class Coordinator: NSObject, MKMapViewDelegate {
         var frames: [String] = [], overlays: [WMSRadarOverlay] = [], index = 0, centerKey = "", sourceKey: RadarSource?, baseKey: RadarBase?
         var renderers: [ObjectIdentifier: MKTileOverlayRenderer] = [:]
+        var baseOverlay: NWSBaseOverlay?
+        var onLoading: (Bool) -> Void = { _ in }
+        private var lastLoading: Bool?
+        /// Loading = the frame being shown (or the NWS base map) still has tiles in flight.
+        func report() {
+            let shown = overlays.indices.contains(index) ? overlays[index].isLoading : false
+            let l = shown || (baseOverlay?.isLoading ?? false)
+            guard l != lastLoading else { return }
+            lastLoading = l; onLoading(l)
+        }
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let b = overlay as? NWSBaseOverlay { return MKTileOverlayRenderer(tileOverlay: b) }
             guard let t = overlay as? WMSRadarOverlay else { return MKOverlayRenderer(overlay: overlay) }
@@ -174,12 +209,18 @@ struct RadarPanel: View {
     var source: RadarSource? = nil
     var base: RadarBase = .apple
     var interactive = false
+    @State private var tilesLoading = false
     var body: some View {
         let src = source ?? region.baseSource
         ZStack(alignment: .topLeading) {
             RadarMap(center: .init(latitude: snap.lat, longitude: snap.lon), placeName: "", source: src, base: base, frames: player.frames, index: player.index, interactive: interactive,
-                     spanMeters: interactive ? 600_000 : 420_000)
-            if player.frames.isEmpty && !player.failed { ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity) }
+                     spanMeters: interactive ? 600_000 : 420_000, onLoading: { tilesLoading = $0 })
+            if (player.frames.isEmpty && !player.failed) || (tilesLoading && !player.failed) {
+                ProgressView().controlSize(interactive ? .large : .regular).tint(.white)
+                    .padding(interactive ? 18 : 12).background(.black.opacity(0.45), in: Circle())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity).accessibilityIdentifier("radar.loading")
+            }
             if player.failed {
                 VStack(spacing: 10) {
                     Text("Radar imagery is unavailable right now.").font(.system(size: 14)).foregroundStyle(.white.opacity(0.85))
