@@ -93,9 +93,7 @@ struct RootView: View {
             HStack(spacing: 10) {
                 Button { sheet = .locations } label: { Image(systemName: "list.bullet").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
                     .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Locations").accessibilityIdentifier("btn.locations")
-                Spacer(minLength: 0)
-                pill(place: place, sky: sky)
-                Spacer(minLength: 0)
+                pill(place: place, sky: sky).frame(maxWidth: .infinity)
                 GlassEffectContainer(spacing: 10) {
                     HStack(spacing: 10) {
                         Button { model.refreshSelected() } label: {
@@ -114,17 +112,21 @@ struct RootView: View {
 
     private func pill(place: Place, sky: SkyState) -> some View {
         let c = model.selectedSnapshot?.current
-        return HStack(spacing: 8) {
-            if let c { WXIcon(wx: model.sim.map(WX.scenario) ?? c.wx, isDay: sky.isDay, size: 18) }
-            Text(place.name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-            if let c { Text(model.units.tStr(c.tempF)).font(.system(size: 15, weight: .semibold)).monospacedDigit() }
+        let name = Text(place.name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+        let temp = c.map { Text(model.units.tStr($0.tempF)).font(.system(size: 15, weight: .semibold)).monospacedDigit().lineLimit(1) }
+        let icon = c.map { WXIcon(wx: model.sim.map(WX.scenario) ?? $0.wx, isDay: sky.isDay, size: 18) }
+        // Use the richest variant that fits the space between the side buttons; never truncate the temperature.
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 7) { icon; name; temp }.fixedSize()
+            HStack(spacing: 7) { name; temp }.fixedSize()
+            HStack(spacing: 7) { icon; temp }.fixedSize()
+            HStack(spacing: 6) { name.minimumScaleFactor(0.6); temp.fixedSize() }
         }
-        .padding(.horizontal, 16).frame(height: 44)
+        .padding(.horizontal, 14).frame(height: 44)
         .glassEffect(.regular, in: .capsule)
         .fxSurface("pill", radius: 22, pinned: true)
         .opacity(scrolled ? 1 : 0).offset(y: scrolled ? 0 : -12).scaleEffect(scrolled ? 1 : 0.9)
         .accessibilityHidden(!scrolled).accessibilityIdentifier("pill")
-        .frame(maxWidth: 210)
     }
 
     @ViewBuilder private var toast: some View {
