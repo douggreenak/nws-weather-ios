@@ -149,7 +149,7 @@ final class FXEngine {
         else {
             let n = max(3, Int((s.rect.width - s.radius * 2) / 26))
             st.icicles = (0..<n).map { i in
-                let target = 4 + pow(Double.random(in: 0...1), 2.0) * 30
+                let target = 4 + pow(Double.random(in: 0...1), 1.8) * 17
                 return Surf.Icicle(u: (Double(i) + Double.random(in: 0.1...0.9)) / Double(n), len: target * cur.cold * 0.8, target: target, w: .random(in: 3.2...7), lean: .random(in: -0.12...0.12))
             }
         }
@@ -435,9 +435,45 @@ final class FXEngine {
         return Cloud(x: initial ? .random(in: -0.2...1.2) : -0.45, y: .random(in: flat ? 0.1...0.5 : 0.03...0.38), w: .random(in: flat ? 300...460 : 220...380), v: .random(in: 0.004...0.011), a: 0, sprite: sprite)
     }
 
+    /// Falling flakes, chunks and snow dust. Drawn on the layer *behind* the cards so snow never passes in front of one.
+    private func drawFallingSnow(_ ctx: inout GraphicsContext) {
+        let S = visibleSurfaces(); let byID = Dictionary(S.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // falling rain streaks / flakes that will land on tiles
+        for p in landers {
+            guard let s = byID[p.id] else { continue }
+            let ty = edgeY(s, p.tx)
+            if p.rain {
+                let prog = clamp((p.y - (ty - 110)) / 30)
+                var q = Path(); q.move(to: CGPoint(x: p.x - slant * 0.011, y: p.y - 15)); q.addLine(to: CGPoint(x: p.x, y: p.y))
+                ctx.stroke(q, with: .color(Color(red: 0.84, green: 0.91, blue: 1).opacity(0.5 * prog)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+            } else {
+                let prog = clamp((p.y - (ty - 64)) / 20)
+                ctx.fill(Path(ellipseIn: CGRect(x: p.x - p.r, y: p.y - p.r, width: p.r * 2, height: p.r * 2)), with: .color(.white.opacity(0.9 * prog)))
+            }
+        }
+        for c in chunks {
+            let a = clamp(1 - c.l / 3)
+            if c.ice {
+                let L = max(4, c.r), ang = atan2(c.vy, c.vx) - .pi / 2
+                var q = Path(); q.move(to: CGPoint(x: 0, y: -L / 2)); q.addLine(to: CGPoint(x: 1.6, y: L / 2)); q.addLine(to: CGPoint(x: -1.6, y: L / 2)); q.closeSubpath()
+                var l = ctx; l.translateBy(x: c.x, y: c.y); l.rotate(by: .radians(ang))
+                l.fill(q, with: .color(Color(red: 0.88, green: 0.96, blue: 1).opacity(0.85 * a)))
+            } else {
+                let w = Color.white.opacity(0.95 * a)
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - c.r, y: c.y - c.r * 0.8, width: c.r * 2, height: c.r * 1.6)), with: .color(w))
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - c.r * 1.2, y: c.y - c.r * 0.2, width: c.r * 1.1, height: c.r)), with: .color(w))
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x + c.r * 0.2, y: c.y - c.r * 0.9, width: c.r * 1.1, height: c.r)), with: .color(w))
+            }
+        }
+        for d in dust {
+            ctx.fill(Path(ellipseIn: CGRect(x: d.x - d.r, y: d.y - d.r, width: d.r * 2, height: d.r * 2)), with: .color(.white.opacity(clamp(d.l / d.L) * 0.75)))
+        }
+    }
+
     func drawBack(_ ctx: inout GraphicsContext, size: CGSize, date: Date) {
         step(date, size: size)
         guard mode != .off else { return }
+        drawFallingSnow(&ctx)
         let W = Double(size.width), H = Double(size.height), c = cur
         let dt = 1.0 / 60
         let dark = clamp(c.rain * 0.6 + c.snow * 0.3 + c.thunder * 0.5 + (c.sky > 0.85 ? 0.25 : 0))
@@ -610,39 +646,7 @@ final class FXEngine {
         guard mode != .off else { return }
         let S = visibleSurfaces(); let byID = Dictionary(S.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 
-        // falling rain streaks / flakes that will land on tiles
-        var rainP = Path(), snowP = Path()
-        for p in landers {
-            guard let s = byID[p.id] else { continue }
-            let ty = edgeY(s, p.tx)
-            if p.rain {
-                let prog = clamp((p.y - (ty - 110)) / 30)
-                var q = Path(); q.move(to: CGPoint(x: p.x - slant * 0.011, y: p.y - 15)); q.addLine(to: CGPoint(x: p.x, y: p.y))
-                ctx.stroke(q, with: .color(Color(red: 0.84, green: 0.91, blue: 1).opacity(0.5 * prog)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
-            } else {
-                let prog = clamp((p.y - (ty - 64)) / 20)
-                ctx.fill(Path(ellipseIn: CGRect(x: p.x - p.r, y: p.y - p.r, width: p.r * 2, height: p.r * 2)), with: .color(.white.opacity(0.9 * prog)))
-            }
-        }
-        _ = rainP; _ = snowP; rainP = Path(); snowP = Path()
 
-        for c in chunks {
-            let a = clamp(1 - c.l / 3)
-            if c.ice {
-                let L = max(4, c.r), ang = atan2(c.vy, c.vx) - .pi / 2
-                var q = Path(); q.move(to: CGPoint(x: 0, y: -L / 2)); q.addLine(to: CGPoint(x: 1.6, y: L / 2)); q.addLine(to: CGPoint(x: -1.6, y: L / 2)); q.closeSubpath()
-                var l = ctx; l.translateBy(x: c.x, y: c.y); l.rotate(by: .radians(ang))
-                l.fill(q, with: .color(Color(red: 0.88, green: 0.96, blue: 1).opacity(0.85 * a)))
-            } else {
-                let w = Color.white.opacity(0.95 * a)
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - c.r, y: c.y - c.r * 0.8, width: c.r * 2, height: c.r * 1.6)), with: .color(w))
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - c.r * 1.2, y: c.y - c.r * 0.2, width: c.r * 1.1, height: c.r)), with: .color(w))
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x + c.r * 0.2, y: c.y - c.r * 0.9, width: c.r * 1.1, height: c.r)), with: .color(w))
-            }
-        }
-        for d in dust {
-            ctx.fill(Path(ellipseIn: CGRect(x: d.x - d.r, y: d.y - d.r, width: d.r * 2, height: d.r * 2)), with: .color(.white.opacity(clamp(d.l / d.L) * 0.75)))
-        }
         // falling drips
         for d in drops {
             let len = min(26, 4 + d.v * 0.012)
