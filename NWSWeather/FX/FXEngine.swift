@@ -60,13 +60,13 @@ private final class FrostArt {
             if d < sy { return (CGPoint(x: 0, y: h - r - d), 0) }; d -= sy
             let a = d / r; return (CGPoint(x: r - cos(a) * r, y: r - sin(a) * r), a)
         }
-        let reach = min(26.0, min(w, h) * 0.2)
+        let reach = min(20.0, min(w, h) * 0.16)
         // 1. rime: a faint sheet at the rim …
         cg.setStrokeColor(CGColor(red: 0.93, green: 0.97, blue: 1, alpha: 0.05)); cg.setLineWidth(22); cg.addPath(card); cg.strokePath()
         cg.setStrokeColor(CGColor(red: 0.93, green: 0.97, blue: 1, alpha: 0.07)); cg.setLineWidth(8); cg.addPath(card); cg.strokePath()
         cg.setStrokeColor(CGColor(red: 0.95, green: 0.98, blue: 1, alpha: 0.22)); cg.setLineWidth(1.6); cg.addPath(card); cg.strokePath()
         // … and a grain of tiny ice crystals, thinning out toward the middle
-        for _ in 0..<Int(perim * 3) {
+        for _ in 0..<Int(perim * 2) {
             let (pt, inward) = at(.random(in: 0...perim)); let d = pow(Double.random(in: 0...1), 2.3) * reach
             let x = pt.x + cos(inward) * d + .random(in: -4...4), y = pt.y + sin(inward) * d + .random(in: -4...4)
             let rad = Double.random(in: 0.3...1.15), a = (1 - d / reach) * .random(in: 0.15...0.55)
@@ -89,9 +89,9 @@ private final class FrostArt {
                 }
             }
         }
-        for _ in 0..<max(4, Int(perim / 34)) {
+        for _ in 0..<max(3, Int(perim / 55)) {
             let (pt, inward) = at(.random(in: 0...perim))
-            let len = 5 + pow(Double.random(in: 0...1), 1.8) * min(26, min(w, h) * 0.18)
+            let len = 5 + pow(Double.random(in: 0...1), 1.8) * min(20, min(w, h) * 0.14)
             grow(pt, inward + .random(in: -0.7...0.7), len, 0)
         }
         cg.setLineCap(.round); cg.setLineJoin(.round)
@@ -868,7 +868,7 @@ final class FXEngine {
     private func drawFrost(_ ctx: inout GraphicsContext, _ s: FXSurface, _ art: FrostArt) {
         guard let img = art.image else { return }
         var c = ctx; c.clip(to: Path(roundedRect: s.rect, cornerRadius: s.radius, style: .continuous))
-        c.opacity = 0.55 + 0.35 * frostLevel
+        c.opacity = 0.3 + 0.2 * frostLevel
         c.draw(Image(decorative: img, scale: art.scale), in: s.rect)
     }
 
