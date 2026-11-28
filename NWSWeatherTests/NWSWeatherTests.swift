@@ -442,6 +442,23 @@ final class NWSWeatherTests: XCTestCase {
         XCTAssertEqual(RadarFrameStore.thin(times, count: 4, stride: 1), ["t26", "t27", "t28", "t29"])
         XCTAssertEqual(Set(RadarBase.allCases.map(\.title)).count, 3)
     }
+    @MainActor func testRadarPlayerMovesSmoothlyBetweenFrames() async {
+        let p = RadarPlayer()
+        p.frames = ["2026-11-28T12:00:00Z", "2026-11-28T12:10:00Z", "2026-11-28T12:20:00Z"]
+        p.position = 0.5
+        XCTAssertEqual(p.currentDate, ISO8601DateFormatter().date(from: "2026-11-28T12:05:00Z"), "the time label slides between frames")
+        p.position = 1.25
+        XCTAssertEqual(p.currentDate, ISO8601DateFormatter().date(from: "2026-11-28T12:12:30Z"))
+        p.position = 99; XCTAssertEqual(p.currentDate, ISO8601DateFormatter().date(from: "2026-11-28T12:20:00Z"), "clamped to the newest frame")
+        p.index = 1; XCTAssertEqual(p.position, 1)
+        // playback advances in small continuous steps, not whole frames
+        p.position = 0; p.playing = true
+        let task = Task { await p.run() }
+        try? await Task.sleep(for: .milliseconds(300))
+        task.cancel()
+        XCTAssertGreaterThan(p.position, 0.2); XCTAssertLessThan(p.position, 1.0, "300 ms of playback moves less than one frame")
+        XCTAssertNotEqual(p.position, p.position.rounded(), "and lands between frames")
+    }
     func testThunderFlashes() {
         let e = makeEngine(.thunder); _ = sim(e, seconds: 40, from: Date())
         XCTAssertGreaterThan(e.stats.flashes, 0)

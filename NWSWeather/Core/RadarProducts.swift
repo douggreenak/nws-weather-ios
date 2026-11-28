@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// A time-enabled NOAA WMS layer that can be drawn over the map.
 struct RadarSource: Hashable, Sendable {
@@ -109,4 +110,49 @@ enum RadarBase: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { switch self { case .apple: "Apple Maps"; case .nws: "National Weather Service"; case .satellite: "Apple Satellite" } }
     var icon: String { switch self { case .apple: "map"; case .nws: "map.fill"; case .satellite: "globe.americas.fill" } }
+}
+
+// MARK: - Playback model
+
+@MainActor @Observable
+final class RadarPlayer {
+    var frames: [String] = []
+    /// Fractional frame position (0 = oldest, count-1 = newest). The map cross-fades between neighbouring frames, so scrubbing and playback are smooth.
+    var position = 0.0
+    var playing = true
+    var failed = false
+    var index: Int {
+        get { Int(position.rounded()) }
+        set { position = Double(max(0, min(newValue, max(0, frames.count - 1)))) }
+    }
+    func load(_ region: RadarRegion) async { await load(region.baseSource) }
+    func load(_ source: RadarSource) async {
+        frames = []; failed = false
+        let f = await RadarFrameStore.shared.frames(for: source)
+        if Task.isCancelled { return }
+        frames = f; failed = f.isEmpty; position = Double(max(0, f.count - 1))
+        if f == [""] { frames = f }
+    }
+    /// Advances playback ~24 times a second; holds on the newest frame, then loops.
+    func run() async {
+        let dt = 1.0 / 24, framesPerSecond = 2.4
+        var hold = 0.0
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(41))
+            guard playing, frames.count > 1 else { hold = 0; continue }
+            let last = Double(frames.count - 1)
+            if position >= last {
+                hold += dt
+                if hold >= 1.3 { hold = 0; position = 0 }
+            } else { position = min(last, position + framesPerSecond * dt) }
+        }
+    }
+    /// Time of the frame shown, interpolated between the two frames being blended.
+    var currentDate: Date? {
+        guard !frames.isEmpty else { return nil }
+        let lo = max(0, min(frames.count - 1, Int(position.rounded(.down)))), hi = min(frames.count - 1, lo + 1)
+        guard let a = NWSDate.parse(frames[lo]) else { return nil }
+        guard hi != lo, let b = NWSDate.parse(frames[hi]) else { return a }
+        return a.addingTimeInterval(b.timeIntervalSince(a) * (position - Double(lo)))
+    }
 }

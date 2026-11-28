@@ -57,7 +57,7 @@ struct RadarMap: UIViewRepresentable {
     let source: RadarSource
     var base: RadarBase = .apple
     let frames: [String]
-    let index: Int
+    let position: Double          // fractional frame position: neighbouring frames are cross-faded
     var interactive = false
     var spanMeters: Double = 450_000
     var onLoading: (Bool) -> Void = { _ in }
@@ -103,9 +103,9 @@ struct RadarMap: UIViewRepresentable {
             for o in c.overlays { m.addOverlay(o, level: .aboveLabels) }
         }
         c.onLoading = onLoading
-        c.index = index
+        c.position = position
         DispatchQueue.main.async { c.report() }
-        for (i, o) in c.overlays.enumerated() { c.renderers[ObjectIdentifier(o)]?.alpha = i == index ? source.opacity : 0 }
+        for (i, o) in c.overlays.enumerated() { c.renderers[ObjectIdentifier(o)]?.alpha = c.alpha(i, o) }
         if c.centerKey != "\(center.latitude),\(center.longitude)" {
             c.centerKey = "\(center.latitude),\(center.longitude)"
             m.setRegion(MKCoordinateRegion(center: center, latitudinalMeters: spanMeters, longitudinalMeters: spanMeters), animated: false)
@@ -115,14 +115,17 @@ struct RadarMap: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
-        var frames: [String] = [], overlays: [WMSRadarOverlay] = [], index = 0, centerKey = "", sourceKey: RadarSource?, baseKey: RadarBase?
+        var frames: [String] = [], overlays: [WMSRadarOverlay] = [], position = 0.0, centerKey = "", sourceKey: RadarSource?, baseKey: RadarBase?
         var renderers: [ObjectIdentifier: MKTileOverlayRenderer] = [:]
         var baseOverlay: NWSBaseOverlay?
         var onLoading: (Bool) -> Void = { _ in }
         private var lastLoading: Bool?
         /// Loading = the frame being shown (or the NWS base map) still has tiles in flight.
+        /// Opacity of frame `i`: full on the frame itself, fading linearly into its neighbours.
+        func alpha(_ i: Int, _ o: WMSRadarOverlay) -> CGFloat { CGFloat(max(0, 1 - abs(position - Double(i))) * o.source.opacity) }
         func report() {
-            let shown = overlays.indices.contains(index) ? overlays[index].isLoading : false
+            let lo = Int(position.rounded(.down)), hi = Int(position.rounded(.up))
+            let shown = [lo, hi].contains { overlays.indices.contains($0) && overlays[$0].isLoading }
             let l = shown || (baseOverlay?.isLoading ?? false)
             guard l != lastLoading else { return }
             lastLoading = l; onLoading(l)
@@ -131,7 +134,7 @@ struct RadarMap: UIViewRepresentable {
             if let b = overlay as? NWSBaseOverlay { return MKTileOverlayRenderer(tileOverlay: b) }
             guard let t = overlay as? WMSRadarOverlay else { return MKOverlayRenderer(overlay: overlay) }
             let r = MKTileOverlayRenderer(tileOverlay: t)
-            r.alpha = overlays.firstIndex(where: { $0 === t }) == index ? t.source.opacity : 0
+            r.alpha = overlays.firstIndex(where: { $0 === t }).map { alpha($0, t) } ?? 0
             renderers[ObjectIdentifier(t)] = r
             return r
         }
@@ -149,30 +152,7 @@ struct RadarMap: UIViewRepresentable {
     }
 }
 
-// MARK: - Playback model + panel
-
-@MainActor @Observable
-final class RadarPlayer {
-    var frames: [String] = []
-    var index = 0
-    var playing = true
-    var failed = false
-    func load(_ region: RadarRegion) async { await load(region.baseSource) }
-    func load(_ source: RadarSource) async {
-        frames = []; failed = false
-        let f = await RadarFrameStore.shared.frames(for: source)
-        if Task.isCancelled { return }
-        frames = f; failed = f.isEmpty; index = max(0, f.count - 1)
-        if f == [""] { frames = f }
-    }
-    func run() async {
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(index == frames.count - 1 ? 1300 : 450))
-            if playing, frames.count > 1 { index = (index + 1) % frames.count }
-        }
-    }
-    func date(_ i: Int) -> Date? { frames.indices.contains(i) ? NWSDate.parse(frames[i]) : nil }
-}
+// MARK: - Panel
 
 struct RadarLegend: View {
     var compact = false
@@ -213,7 +193,7 @@ struct RadarPanel: View {
     var body: some View {
         let src = source ?? region.baseSource
         ZStack(alignment: .topLeading) {
-            RadarMap(center: .init(latitude: snap.lat, longitude: snap.lon), placeName: "", source: src, base: base, frames: player.frames, index: player.index, interactive: interactive,
+            RadarMap(center: .init(latitude: snap.lat, longitude: snap.lon), placeName: "", source: src, base: base, frames: player.frames, position: player.position, interactive: interactive,
                      spanMeters: interactive ? 600_000 : 420_000, onLoading: { tilesLoading = $0 })
             if (player.frames.isEmpty && !player.failed) || (tilesLoading && !player.failed) {
                 ProgressView().controlSize(interactive ? .large : .regular).tint(.white)
@@ -227,7 +207,7 @@ struct RadarPanel: View {
                     Button("Try again") { Task { await player.load(src) } }.buttonStyle(.glass)
                 }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.35))
             }
-            if let d = player.date(player.index) {
+            if let d = player.currentDate {
                 Text(Fmt.stamp(d, snap.timeZone)).font(.system(size: 12, weight: .semibold)).monospacedDigit()
                     .padding(.horizontal, 10).padding(.vertical, 5).background(.black.opacity(0.5), in: Capsule()).padding(10)
                     .accessibilityIdentifier("radar.time")

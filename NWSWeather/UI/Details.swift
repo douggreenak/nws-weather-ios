@@ -615,7 +615,7 @@ struct RadarSheetBody: View {
                 HStack(spacing: 12) {
                     Button { player.playing.toggle() } label: { Image(systemName: player.playing ? "pause.fill" : "play.fill").frame(width: 36, height: 36) }
                         .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityIdentifier("radar.playpause")
-                    Slider(value: Binding(get: { Double(player.index) }, set: { player.playing = false; player.index = Int($0.rounded()) }), in: 0...Double(max(1, player.frames.count - 1)), step: 1)
+                    Slider(value: Binding(get: { player.position }, set: { player.playing = false; player.position = $0 }), in: 0...Double(max(1, player.frames.count - 1)))
                         .tint(.white).disabled(player.frames.count < 2)
                 }
                 Block(title: "Legend", footnote: current.detail) { RadarLegend(product: current) }
