@@ -30,24 +30,26 @@ private final class Surf {
     struct Ripple { var x: Double; var y: Double; var l: Double }
     var ripples: [Ripple] = []
     var width = 0.0, height = 0.0
-    var frost = 0.0
-    var frostArt: FrostArt?
     var spillAcc = 0.0, spillX = 0.0
 }
 
-/// Pre-built frost crystals for one card size: ferns growing inward from the edges, plus fine grain.
+/// Frost for one card size, rendered once into a bitmap: fine grain that is densest at the rim and thins toward the middle,
+/// plus thin branching dendrites (feathery ice crystals) growing inward from random points on the edge.
 private final class FrostArt {
     let size: CGSize, radius: Double
-    var crystals: [(path: Path, delay: Double)] = []
-    var full = Path()
-    var grain = Path()
-    var patches = Path()
+    var image: CGImage?
+    let scale = 2.0
     init(size: CGSize, radius: Double) {
         self.size = size; self.radius = radius
         let w = Double(size.width), h = Double(size.height), r = min(radius, min(w, h) / 2)
+        let W = Int(w * scale), H = Int(h * scale)
+        guard W > 0, H > 0, let cg = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        cg.translateBy(x: 0, y: CGFloat(H)); cg.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))     // y down, in points
+        let card = CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerWidth: r, cornerHeight: r, transform: nil)
+        cg.addPath(card); cg.clip()
         let sx = w - 2 * r, sy = h - 2 * r, arc = Double.pi / 2 * r
         let perim = 2 * sx + 2 * sy + 4 * arc
-        func at(_ d0: Double) -> (CGPoint, Double) {   // point on the outline and the angle that points into the card
+        func at(_ d0: Double) -> (CGPoint, Double) {   // a point on the outline and the angle that points into the card
             var d = d0.truncatingRemainder(dividingBy: perim)
             if d < sx { return (CGPoint(x: r + d, y: 0), .pi / 2) }; d -= sx
             if d < arc { let a = d / r; return (CGPoint(x: w - r + sin(a) * r, y: r - cos(a) * r), .pi / 2 + a) }; d -= arc
@@ -58,39 +60,46 @@ private final class FrostArt {
             if d < sy { return (CGPoint(x: 0, y: h - r - d), 0) }; d -= sy
             let a = d / r; return (CGPoint(x: r - cos(a) * r, y: r - sin(a) * r), a)
         }
-        func fern(_ p: CGPoint, _ ang: Double, _ len: Double, _ depth: Int, _ path: inout Path) {
-            let n = max(2, Int(len / 4.5)); var q = p, a = ang
-            path.move(to: q)
+        let reach = min(26.0, min(w, h) * 0.2)
+        // 1. rime: a faint sheet at the rim …
+        cg.setStrokeColor(CGColor(red: 0.93, green: 0.97, blue: 1, alpha: 0.05)); cg.setLineWidth(22); cg.addPath(card); cg.strokePath()
+        cg.setStrokeColor(CGColor(red: 0.93, green: 0.97, blue: 1, alpha: 0.07)); cg.setLineWidth(8); cg.addPath(card); cg.strokePath()
+        cg.setStrokeColor(CGColor(red: 0.95, green: 0.98, blue: 1, alpha: 0.22)); cg.setLineWidth(1.6); cg.addPath(card); cg.strokePath()
+        // … and a grain of tiny ice crystals, thinning out toward the middle
+        for _ in 0..<Int(perim * 3) {
+            let (pt, inward) = at(.random(in: 0...perim)); let d = pow(Double.random(in: 0...1), 2.3) * reach
+            let x = pt.x + cos(inward) * d + .random(in: -4...4), y = pt.y + sin(inward) * d + .random(in: -4...4)
+            let rad = Double.random(in: 0.3...1.15), a = (1 - d / reach) * .random(in: 0.15...0.55)
+            cg.setFillColor(CGColor(red: 0.95, green: 0.98, blue: 1, alpha: a))
+            cg.fillEllipse(in: CGRect(x: x - rad, y: y - rad, width: rad * 2, height: rad * 2 * .random(in: 0.7...1)))
+        }
+        // 2. dendrites
+        var layers = [CGMutablePath(), CGMutablePath(), CGMutablePath()]
+        func grow(_ p: CGPoint, _ ang: Double, _ len: Double, _ depth: Int) {
+            let n = max(2, Int(len / 3.2)); var q = p, a = ang
+            layers[depth].move(to: q)
             for i in 0..<n {
-                a += .random(in: -0.1...0.1)
-                q = CGPoint(x: q.x + cos(a) * len / Double(n), y: q.y + sin(a) * len / Double(n)); path.addLine(to: q)
-                if depth < 2, i >= 1, i % 2 == 1 {
-                    let bl = len * 0.42 * (1 - Double(i) / Double(n) * 0.55)
-                    fern(q, a + .random(in: 0.7...1.1), bl, depth + 1, &path); fern(q, a - .random(in: 0.7...1.1), bl, depth + 1, &path)
-                    path.move(to: q)
+                a += .random(in: -0.16...0.16)
+                q = CGPoint(x: q.x + cos(a) * len / Double(n), y: q.y + sin(a) * len / Double(n)); layers[depth].addLine(to: q)
+                if depth < 2, i >= 1, Double.random(in: 0...1) < 0.78 {
+                    let f = 1 - Double(i) / Double(n) * 0.6
+                    if Bool.random() || depth == 0 { grow(q, a + .random(in: 0.7...1.2), len * 0.42 * f, depth + 1) }
+                    if Bool.random() || depth == 0 { grow(q, a - .random(in: 0.7...1.2), len * 0.42 * f, depth + 1) }
+                    layers[depth].move(to: q)
                 }
             }
         }
-        // a few small, irregular crystals at random spots near the rim (not evenly spaced, not all the same size)
-        let n = max(3, Int(perim / 70))
-        for _ in 0..<n {
+        for _ in 0..<max(4, Int(perim / 34)) {
             let (pt, inward) = at(.random(in: 0...perim))
-            let d = Double.random(in: 0...12)
-            let start = CGPoint(x: pt.x + cos(inward) * d, y: pt.y + sin(inward) * d)
-            var c = Path(); fern(start, inward + .random(in: -1.0...1.0), .random(in: 4...13), 1, &c)
-            crystals.append((c, .random(in: 0...0.7))); full.addPath(c)
+            let len = 5 + pow(Double.random(in: 0...1), 1.8) * min(26, min(w, h) * 0.18)
+            grow(pt, inward + .random(in: -0.7...0.7), len, 0)
         }
-        // soft uneven rime: little clusters of specks, thicker in some places than others
-        for _ in 0..<Int(perim / 26) {
-            let (pt, inward) = at(.random(in: 0...perim)); let dens = Int.random(in: 3...12), spread = Double.random(in: 3...11)
-            let reach = pow(Double.random(in: 0...1), 1.8) * min(26, min(w, h) * 0.18)
-            let cx = pt.x + cos(inward) * reach, cy = pt.y + sin(inward) * reach
-            for _ in 0..<dens {
-                let x = cx + .random(in: -spread...spread), y = cy + .random(in: -spread...spread)
-                grain.move(to: CGPoint(x: x, y: y)); grain.addLine(to: CGPoint(x: x + .random(in: -1...1), y: y + .random(in: -1...1)))
-                if Bool.random() { patches.addEllipse(in: CGRect(x: x - 1.5, y: y - 1.5, width: .random(in: 2...5), height: .random(in: 2...5))) }
-            }
+        cg.setLineCap(.round); cg.setLineJoin(.round)
+        for (i, lw) in [0.95, 0.7, 0.5].enumerated() {
+            cg.setStrokeColor(CGColor(red: 0.9, green: 0.96, blue: 1, alpha: 0.1)); cg.setLineWidth(lw * 3.4); cg.addPath(layers[i]); cg.strokePath()
+            cg.setStrokeColor(CGColor(red: 0.97, green: 0.99, blue: 1, alpha: 0.5 - Double(i) * 0.1)); cg.setLineWidth(lw); cg.addPath(layers[i]); cg.strokePath()
         }
+        image = cg.makeImage()
     }
 }
 
@@ -123,7 +132,7 @@ final class FXEngine {
         apply(s); cur = tgt
         landers.removeAll(); drops.removeAll(); chunks.removeAll(); dust.removeAll()
         flash = 0; nextBolt = t + 6
-        frostLevel = 0
+        frostLevel = min(1, tgt.cold * 1.5)
     }
 
     // Simulation state
@@ -203,10 +212,7 @@ final class FXEngine {
         tiltS += (max(-1, min(1, abs(tilt) < 0.05 ? 0 : tilt)) - tiltS) * min(1, dt * 7)
         e(&cur.wind, tgt.wind); e(&cur.windX, tgt.windX); e(&cur.thunder, tgt.thunder); e(&cur.day, tgt.day); e(&cur.night, tgt.night); e(&cur.cold, tgt.cold)
         guard mode != .off else { return }
-        // frost advances with time, not with what is visible: all tiles start together and grow at the same pace
-        let ft = min(1, cur.cold * 1.5)
-        if frostLevel < ft { frostLevel = min(ft, frostLevel + dt * 0.03 * max(1, speed * 0.5)) }
-        else if frostLevel > ft { frostLevel = max(ft, frostLevel - dt * (cur.cold < 0.01 ? 0.05 : 0.01)) }
+        frostLevel = min(1, tgt.cold * 1.5)   // frost is simply there whenever it is freezing: no fade-in, no growth
         simulateFront(dt)
     }
 
@@ -233,7 +239,7 @@ final class FXEngine {
         var n = Double.random(in: 0...6)
         st.noise = (0..<cols).map { _ in n += .random(in: -0.4...0.4); return 0.8 + sin(n) * 0.2 + .random(in: 0...0.1) }
         if let o = old { st.wet = o.wet; for i in 0..<cols { st.snow[i] = o.snow[min(o.cols - 1, Int(Double(i) / Double(cols) * Double(o.cols)))] } }
-        if let o = old { st.beads = o.beads; st.runners = o.runners; st.streaks = o.streaks; st.sparks = o.sparks; st.ripples = o.ripples; st.frost = o.frost; st.frostArt = o.frostArt }
+        if let o = old { st.beads = o.beads; st.runners = o.runners; st.streaks = o.streaks; st.sparks = o.sparks; st.ripples = o.ripples}
         let nd = max(2, Int((s.rect.width - s.radius * 2) / 78))
         st.drips = (0..<nd).map { i in Surf.Drip(u: (Double(i) + 0.25 + .random(in: 0...0.5)) / Double(nd), size: .random(in: 0...0.4), rate: .random(in: 0.5...1.5)) }
         states[s.id] = st
@@ -303,8 +309,7 @@ final class FXEngine {
         let gx = tiltS * 1500, gyAcc = 1900 * max(0.3, 1 - 0.55 * tiltS * tiltS)
         gAcc = (gx, gyAcc)
         var splashing = 0, beadsN = 0
-        let frostTgt = min(1, cur.cold * 1.5), maxFrost = frostLevel
-        let frosting = abs(frostLevel - frostTgt) > 0.002 ? 1 : 0
+        let maxFrost = frostLevel, frosting = 0
         for s in S {
             let st = state(for: s)
             let w = Double(s.rect.width), h = Double(s.rect.height)
@@ -314,11 +319,6 @@ final class FXEngine {
             }
 
             // frost creeps in from the edges while it is freezing and melts away when it warms up
-            st.frost = frostLevel      // one shared level, so every tile frosts at the same rate whether or not it is on screen
-            if st.frost > 0.01, st.frostArt == nil || abs(st.frostArt!.size.width - s.rect.width) > 1 || abs(st.frostArt!.size.height - s.rect.height) > 1 {
-                st.frostArt = FrostArt(size: s.rect.size, radius: Double(s.radius))
-            }
-
             if rainK > 0.02 {
                 var n = w / 100 * 9 * pow(rainK, 1.15) * dt
                 n = n.rounded(.down) + (Double.random(in: 0...1) < n.truncatingRemainder(dividingBy: 1) ? 1 : 0)
@@ -761,10 +761,12 @@ final class FXEngine {
     /// Draws everything attached to one card (frost, snow pile, drops and streaks on the glass, hanging drops, splashes) in
     /// the card's own local space. It is called from a canvas that is part of the scrolling content, so it moves with the card exactly.
     func drawTile(_ ctx: inout GraphicsContext, id: String, pad: CGFloat, size: CGSize) {
-        guard mode != .off, let st = states[id], let base = surfaces[id] else { return }
+        guard mode != .off, let base = surfaces[id] else { return }
         let s = FXSurface(id: id, rect: CGRect(x: pad, y: pad, width: base.rect.width, height: base.rect.height), radius: base.radius, pinned: base.pinned)
         let o = Double(pad)
-        if st.frost > 0.01, let art = st.frostArt { drawFrost(&ctx, s, st, art) }
+        // frost belongs to the tile, not to the on-screen simulation, so a tile that is only partly visible is frosted too
+        if frostLevel > 0.01 { drawFrost(&ctx, s, frostArt(for: id, base)) }
+        guard let st = states[id] else { return }
         var any = false; for i in stride(from: 0, to: st.cols, by: 2) where st.snow[i] > 0.15 { any = true; break }
         if any { drawPile(&ctx, s, st) }
 
@@ -857,29 +859,17 @@ final class FXEngine {
         }
     }
 
-    /// Frost: a white rime creeping in from the rim, fern-like crystals growing inward and fine grain, clipped to the card.
-    private func drawFrost(_ ctx: inout GraphicsContext, _ s: FXSurface, _ st: Surf, _ art: FrostArt) {
-        let f = st.frost
-        let rr = Path(roundedRect: s.rect, cornerRadius: s.radius, style: .continuous)
-        var c = ctx; c.clip(to: rr)
-        for (w, a) in [(20.0, 0.025), (10.0, 0.035), (4.0, 0.06)] {
-            c.stroke(rr, with: .color(Color(red: 0.93, green: 0.97, blue: 1).opacity(a * min(1, f * 1.3))), lineWidth: w * (0.35 + 0.65 * f))
-        }
-        c.translateBy(x: s.rect.minX, y: s.rect.minY)
-        c.fill(art.patches, with: .color(.white.opacity(0.07 * f)))
-        c.stroke(art.grain, with: .color(.white.opacity(0.4 * f)), style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
-        let grown = f * 1.6
-        if grown >= 1.55 {
-            c.stroke(art.full, with: .color(.white.opacity(0.05 * f)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-            c.stroke(art.full, with: .color(Color(red: 0.95, green: 0.98, blue: 1).opacity(0.4)), style: StrokeStyle(lineWidth: 0.7, lineCap: .round, lineJoin: .round))
-        } else {
-            for cr in art.crystals {
-                let k = clamp(grown - cr.delay); if k < 0.02 { continue }
-                let p = k >= 1 ? cr.path : cr.path.trimmedPath(from: 0, to: k)
-                c.stroke(p, with: .color(.white.opacity(0.05 * f)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                c.stroke(p, with: .color(Color(red: 0.95, green: 0.98, blue: 1).opacity(0.4)), style: StrokeStyle(lineWidth: 0.7, lineCap: .round, lineJoin: .round))
-            }
-        }
+    private var frostArts: [String: FrostArt] = [:]
+    private func frostArt(for id: String, _ s: FXSurface) -> FrostArt {
+        if let a = frostArts[id], abs(a.size.width - s.rect.width) < 1, abs(a.size.height - s.rect.height) < 1 { return a }
+        let a = FrostArt(size: s.rect.size, radius: Double(s.radius)); frostArts[id] = a; return a
+    }
+    /// Frost: the pre-rendered rime and dendrites, clipped to the card. Colder means denser.
+    private func drawFrost(_ ctx: inout GraphicsContext, _ s: FXSurface, _ art: FrostArt) {
+        guard let img = art.image else { return }
+        var c = ctx; c.clip(to: Path(roundedRect: s.rect, cornerRadius: s.radius, style: .continuous))
+        c.opacity = 0.55 + 0.35 * frostLevel
+        c.draw(Image(decorative: img, scale: art.scale), in: s.rect)
     }
 
     func drawFront(_ ctx: inout GraphicsContext, size: CGSize, date: Date) {
