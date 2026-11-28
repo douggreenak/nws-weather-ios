@@ -1,9 +1,20 @@
 import SwiftUI
 
+/// Frame schedule whose rate follows the engine: smooth while it's raining or snowing, slow when the sky is calm, near-idle while a sheet covers it.
+struct FXSchedule: TimelineSchedule, @unchecked Sendable {
+    let engine: FXEngine
+    func entries(from start: Date, mode: TimelineScheduleMode) -> Entries { Entries(engine: engine, cursor: start) }
+    struct Entries: Sequence, IteratorProtocol {
+        let engine: FXEngine
+        var cursor: Date
+        mutating func next() -> Date? { let d = cursor; cursor = d.addingTimeInterval(engine.frameInterval); return d }
+    }
+}
+
 struct FXBackLayer: View {
     let engine: FXEngine
     var body: some View {
-        TimelineView(.animation) { tl in
+        TimelineView(FXSchedule(engine: engine)) { tl in
             Canvas(rendersAsynchronously: false) { ctx, size in
                 var c = ctx
                 engine.drawBack(&c, size: size, date: tl.date)
@@ -16,7 +27,7 @@ struct FXBackLayer: View {
 struct FXFrontLayer: View {
     let engine: FXEngine
     var body: some View {
-        TimelineView(.animation) { tl in
+        TimelineView(FXSchedule(engine: engine)) { tl in
             Canvas(rendersAsynchronously: false) { ctx, size in
                 var c = ctx
                 engine.drawFront(&c, size: size, date: tl.date)

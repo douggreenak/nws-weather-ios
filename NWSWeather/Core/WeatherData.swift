@@ -208,12 +208,14 @@ struct ObsPoint: Identifiable, Sendable {
 }
 
 enum DetailKind: Identifiable {
-    case feels, wind, humidity, pressure, visibility, precip, clouds, sun, moon, station, radar
+    case feels, wind, humidity, pressure, visibility, precip, clouds, sun, moon, station, radar, temperature
     case hour(ForecastPeriod)
+    case day(DayForecast)
     var id: String {
         switch self {
         case .feels: "feels"; case .wind: "wind"; case .humidity: "humidity"; case .pressure: "pressure"; case .visibility: "visibility"
-        case .precip: "precip"; case .clouds: "clouds"; case .sun: "sun"; case .moon: "moon"; case .station: "station"; case .radar: "radar"
+        case .precip: "precip"; case .clouds: "clouds"; case .sun: "sun"; case .moon: "moon"; case .station: "station"; case .radar: "radar"; case .temperature: "temperature"
+        case .day(let d): "day\(d.key)"
         case .hour(let p): "hour\(p.start.timeIntervalSince1970)"
         }
     }

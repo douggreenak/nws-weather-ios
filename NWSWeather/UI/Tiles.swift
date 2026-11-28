@@ -86,19 +86,22 @@ struct Compass: View {
                     var p = Path(); p.move(to: CGPoint(x: c.x + sin(a) * (r - 1), y: c.y - cos(a) * (r - 1))); p.addLine(to: CGPoint(x: c.x + sin(a) * (r - 1 - len), y: c.y - cos(a) * (r - 1 - len)))
                     ctx.stroke(p, with: .color(.white.opacity(0.4)), lineWidth: 1)
                 }
-                if let deg {
+                if let deg {   // arrow on the ring pointing the way the wind is blowing
                     let a = (deg + 180) * .pi / 180
-                    var p = Path(); p.move(to: CGPoint(x: c.x + sin(a) * 25, y: c.y - cos(a) * 25)); p.addLine(to: CGPoint(x: c.x + sin(a) * (r - 4), y: c.y - cos(a) * (r - 4)))
-                    ctx.stroke(p, with: .color(.white), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    let tip = CGPoint(x: c.x + sin(a) * (r - 4), y: c.y - cos(a) * (r - 4))
+                    let tip = CGPoint(x: c.x + sin(a) * (r - 1), y: c.y - cos(a) * (r - 1))
+                    let base = r - 11
                     var h = Path(); h.move(to: tip)
-                    h.addLine(to: CGPoint(x: tip.x - sin(a - 0.4) * 9, y: tip.y + cos(a - 0.4) * 9)); h.addLine(to: CGPoint(x: tip.x - sin(a + 0.4) * 9, y: tip.y + cos(a + 0.4) * 9)); h.closeSubpath()
+                    h.addLine(to: CGPoint(x: c.x + sin(a - 0.2) * base, y: c.y - cos(a - 0.2) * base))
+                    h.addLine(to: CGPoint(x: c.x + sin(a + 0.2) * base, y: c.y - cos(a + 0.2) * base)); h.closeSubpath()
                     ctx.fill(h, with: .color(.white))
                 }
             }
-            ForEach(Array(["N", "E", "S", "W"].enumerated()), id: \.offset) { i, s in
-                Text(s).font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.85))
-                    .offset(x: [0, 1, 0, -1][i] * 38, y: [-1, 0, 1, 0][i] * 38)
+            GeometryReader { g in
+                let r = min(g.size.width, g.size.height) / 2 - 14
+                ForEach(Array(["N", "E", "S", "W"].enumerated()), id: \.offset) { i, s in
+                    Text(s).font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.85))
+                        .position(x: g.size.width / 2 + [0, 1, 0, -1][i] * r, y: g.size.height / 2 + [-1, 0, 1, 0][i] * r)
+                }
             }
             VStack(spacing: -2) {
                 Text(speed).font(.system(size: 20, weight: .semibold)).monospacedDigit()
@@ -163,7 +166,7 @@ struct PrecipTile: View {
         let qpf = snap.grid.sum("quantitativePrecipitation", from: now, to: end)
         let snow = snap.grid.sum("snowfallAmount", from: now, to: end)
         let maxPop = snap.hourly.prefix(24).map(\.pop).max() ?? 0
-        Tile(id: "\(pid).precip", icon: "drop.fill", title: "Precipitation", kind: .precip) {
+        Tile(id: "\(pid).precip", icon: "drop.fill", title: "Precip", kind: .precip) {
             Big(value: units.precip(qpf), unit: units.precipUnit)
             Text("expected next 24 hr").font(.system(size: 13, weight: .medium))
             Spacer(minLength: 0)
@@ -192,7 +195,7 @@ struct SunTile: View {
     var body: some View {
         let now = Date(), s = Astro.sunTimes(now, lat: snap.lat, lon: snap.lon)
         let tz = snap.timeZone
-        Tile(id: "\(pid).sun", icon: "sun.horizon.fill", title: "Sunrise & Sunset", kind: .sun) {
+        Tile(id: "\(pid).sun", icon: "sun.horizon.fill", title: "Sun", kind: .sun) {
             if let rise = s.sunrise, let set = s.sunset {
                 let up = now >= rise && now < set
                 let tomorrow = Astro.sunTimes(now.addingTimeInterval(86400), lat: snap.lat, lon: snap.lon)

@@ -88,7 +88,7 @@ struct CardTitle: View {
         VStack(spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 12, weight: .semibold))
-                Text(text.uppercased()).font(.system(size: 12, weight: .semibold)).tracking(0.5)
+                Text(text.uppercased()).font(.system(size: 12, weight: .semibold)).tracking(0.5).lineLimit(1)
                 Spacer(minLength: 0)
                 if let trailing { trailing }
             }

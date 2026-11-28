@@ -68,6 +68,16 @@ final class FXEngine {
     private var bolt: (age: Double, paths: [([CGPoint], Double)])?
     private var shoot: (x: Double, y: Double, l: Double)?, nextShoot = 8.0
 
+    /// Set while a full-height sheet covers the effects, so no work is done.
+    var suspended = false
+    /// Seconds between frames: full rate only while something is actually moving fast (precipitation, piles, lightning).
+    var frameInterval: Double {
+        if suspended { return 0.5 }
+        let low = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let busy = cur.rain > 0.02 || cur.snow > 0.02 || cur.ice > 0.02 || cur.thunder > 0.1 || flash > 0.01 || stats.hanging > 0 || stats.runners > 0 || stats.landers > 0 || stats.maxPile > 0.5
+        return busy ? (low ? 1.0 / 30 : 1.0 / 60) : (low ? 1.0 / 15 : 1.0 / 24)
+    }
+
     // Statistics for tests/diagnostics
     private(set) var stats = Stats()
     struct Stats { var surfaces = 0, maxPile = 0.0, hanging = 0, falling = 0, runners = 0, flashes = 0, landers = 0, clouds = 0 }
@@ -85,6 +95,7 @@ final class FXEngine {
     // MARK: Step (idempotent per timestamp, so both canvases can call it)
     func step(_ date: Date, size: CGSize) {
         self.size = size
+        if suspended { last = date; return }
         if let l = last, date <= l { return }
         let dt = min(0.05, date.timeIntervalSince(last ?? date.addingTimeInterval(-0.016))); last = date; t += dt
         let k = min(1, dt * 1.2)

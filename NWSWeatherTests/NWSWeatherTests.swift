@@ -251,4 +251,21 @@ final class NWSWeatherTests: XCTestCase {
         XCTAssertGreaterThan(day.luminance, night.luminance)
         XCTAssertGreaterThan(SkyTheme.palette(altitude: 45, wx: WX.classify("Heavy Snow")).luminance, SkyTheme.palette(altitude: 45, wx: WX.classify("Thunderstorms")).luminance)
     }
+
+    func testFrameScheduleFollowsEngineLoad() {
+        let e = FXEngine()
+        e.apply(SkyState(wx: WX.scenario(.clear), altitude: 40, windX: 0)); e.snap()
+        XCTAssertEqual(e.frameInterval, 1.0 / 24, accuracy: 0.001, "calm sky uses the slow frame rate")
+        e.apply(SkyState(wx: WX.scenario(.heavyRain), altitude: 40, windX: 0)); e.snap()
+        XCTAssertEqual(e.frameInterval, 1.0 / 60, accuracy: 0.001, "precipitation uses full rate")
+        e.suspended = true
+        XCTAssertEqual(e.frameInterval, 0.5, accuracy: 0.001, "covered by a sheet: near idle")
+    }
+
+    func testRadarRegions() {
+        XCTAssertEqual(RadarRegion.of(lat: 61.2, lon: -149.9), .alaska)
+        XCTAssertEqual(RadarRegion.of(lat: 21.3, lon: -157.9), .hawaii)
+        XCTAssertEqual(RadarRegion.of(lat: 47.6, lon: -122.3), .conus)
+        XCTAssertNil(RadarRegion.of(lat: 18.4, lon: -66.1), "Puerto Rico falls back to station imagery")
+    }
 }

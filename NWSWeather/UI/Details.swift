@@ -44,6 +44,11 @@ struct SeriesChart: View {
         let pad = max(1, (hi - lo) * 0.12)
         return yDomain ?? (style == .bar ? 0...max(hi, 1) * 1.15 : (lo - pad)...(hi + pad))
     }
+    private var xDomain: ClosedRange<Date> {
+        let ts = series.flatMap(\.pts).map(\.t)
+        guard let lo = ts.min(), let hi = ts.max(), lo < hi else { return Date()...Date().addingTimeInterval(3600) }
+        return style == .bar ? lo.addingTimeInterval(-1800)...hi.addingTimeInterval(1800) : lo...hi
+    }
     private var rule: Color { .white.opacity(nowRule ? 0.5 : 0) }
     @ViewBuilder private var chart: some View {
         switch style {
@@ -75,6 +80,7 @@ struct SeriesChart: View {
     var body: some View {
         chart
         .chartYScale(domain: domain)
+        .chartXScale(domain: xDomain)
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 5)) { v in
                 AxisGridLine().foregroundStyle(.white.opacity(0.1))
@@ -146,7 +152,8 @@ struct DetailSheet: View {
         switch kind {
         case .feels: "Feels Like"; case .wind: "Wind"; case .humidity: "Humidity"; case .pressure: "Pressure"; case .visibility: "Visibility"
         case .precip: "Precipitation"; case .clouds: "Cloud Cover"; case .sun: "Sunrise & Sunset"; case .moon: "Moon"; case .station: "Observation"
-        case .radar: "Radar"; case .hour(let p): Fmt.stamp(p.start, tz)
+        case .radar: "Radar"; case .temperature: "Temperature"; case .hour(let p): Fmt.stamp(p.start, tz)
+        case .day(let d): d.isToday ? "Today" : Fmt.dow(d.start, tz)
         }
     }
 
@@ -164,6 +171,8 @@ struct DetailSheet: View {
         case .station: station
         case .radar: RadarSheetBody(snap: snap)
         case .hour(let p): hour(p)
+        case .temperature: temperature
+        case .day(let d): day(d)
         }
     }
 
@@ -406,6 +415,76 @@ struct DetailSheet: View {
         }
     }
 
+    // Temperature
+    private var temperature: some View {
+        let today = snap.days.first
+        let hours = snap.hourly.prefix(48)
+        let hi = hours.max { $0.tempF < $1.tempF }, lo = hours.min { $0.tempF < $1.tempF }
+        return Group {
+            VStack(spacing: 4) {
+                WXIcon(wx: c.wx, isDay: Astro.sunAltitude(Date(), lat: snap.lat, lon: snap.lon) > -0.8, size: 44)
+                Text(u.tStr(c.tempF)).font(.system(size: 76, weight: .thin))
+                Text(c.text.isEmpty ? (snap.hourly.first?.short ?? "") : c.text).font(.system(size: 20, weight: .medium))
+                if let t = today { Text("H:\(u.tStr(t.hi))  L:\(u.tStr(t.lo))").font(.system(size: 18)).foregroundStyle(.white.opacity(0.85)) }
+            }.frame(maxWidth: .infinity).padding(.vertical, 8).accessibilityIdentifier("detail.hero")
+            Block(title: "Next 48 hours") {
+                SeriesChart(series: [Series(name: "Temperature", color: .orange, pts: snap.hourSlice(Date()) { Double(u.t($0.tempF)) }),
+                                     Series(name: "Feels like", color: .cyan, pts: snap.gridSeries("apparentTemperature") { Double(u.t($0 * 9 / 5 + 32)) })], tz: tz, height: 180)
+            }
+            Block(title: "Right now") {
+                StatRow(label: "Temperature", value: u.tStr(c.tempF))
+                StatRow(label: "Feels like", value: u.tStr(c.feelsF))
+                if let d = c.dewF { StatRow(label: "Dew point", value: u.tStr(d)) }
+                if let h = c.humidity { StatRow(label: "Humidity", value: "\(Int(h.rounded()))%") }
+            }
+            Block(title: "Next 48 hours range") {
+                if let h = hi { StatRow(label: "Warmest", value: "\(u.tStr(h.tempF)) · \(Fmt.stamp(h.start, tz))") }
+                if let l = lo { StatRow(label: "Coldest", value: "\(u.tStr(l.tempF)) · \(Fmt.stamp(l.start, tz))") }
+            }
+            if !history.isEmpty { Block(title: "Past 24 hours (observed)") { SeriesChart(series: [Series(name: "Temperature", color: .cyan, pts: history.compactMap { p in p.tempF.map { SPt(t: p.time, v: Double(u.t($0))) } })], style: .area, tz: tz, nowRule: false) } }
+        }
+    }
+
+    // A whole forecast day
+    private func day(_ d: DayForecast) -> some View {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = tz
+        let start = cal.startOfDay(for: d.start), end = start.addingTimeInterval(86400)
+        let hrs = snap.hourly.filter { $0.start >= start && $0.start < end }
+        let sun = Astro.sunTimes(d.start, lat: snap.lat, lon: snap.lon), moon = Astro.moon(d.start)
+        func tot(_ key: String) -> Double { snap.grid.sum(key, from: max(start, Date()), to: end) }
+        let liquid = tot("quantitativePrecipitation"), snow = tot("snowfallAmount")
+        return Group {
+            VStack(spacing: 4) {
+                WXIcon(wx: d.wx, isDay: true, size: 48)
+                Text("H:\(u.tStr(d.hi))  L:\(u.tStr(d.lo))").font(.system(size: 42, weight: .light))
+                Text(d.day?.short ?? d.night?.short ?? "").font(.system(size: 18, weight: .medium)).foregroundStyle(.white.opacity(0.85))
+            }.frame(maxWidth: .infinity).padding(.vertical, 8).accessibilityIdentifier("detail.hero")
+            if let p = d.day { periodBlock(p) }
+            if let p = d.night { periodBlock(p) }
+            if hrs.count > 2 {
+                Block(title: "Temperature through the day") { SeriesChart(series: [Series(name: "Temperature", color: .orange, pts: hrs.map { SPt(t: $0.start, v: Double(u.t($0.tempF))) })], style: .area, tz: tz, nowRule: start <= Date() && Date() < end) }
+                Block(title: "Chance of precipitation") { SeriesChart(series: [Series(name: "Chance %", color: .cyan, pts: hrs.map { SPt(t: $0.start, v: $0.pop) })], style: .bar, tz: tz, yDomain: 0...100, nowRule: false) }
+                Block(title: "Wind") { SeriesChart(series: [Series(name: "Wind", color: .mint, pts: hrs.map { SPt(t: $0.start, v: Double(u.speed($0.windMaxMph))) })], tz: tz, nowRule: false) }
+            }
+            Block(title: "Details") {
+                StatRow(label: "Chance of precipitation", value: "\(Int(d.pop))%")
+                if liquid > 0.01 { StatRow(label: "Expected liquid", value: "\(u.precip(liquid)) \(u.precipUnit)") }
+                if snow > 0.1 { StatRow(label: "Expected snow", value: "\(u.snow(snow)) \(u.snowUnit)") }
+                if let r = sun.sunrise { StatRow(label: "Sunrise", value: Fmt.time(r, tz)) }
+                if let s = sun.sunset { StatRow(label: "Sunset", value: Fmt.time(s, tz)) }
+                StatRow(label: "Moon", value: "\(moon.name), \(Int((moon.illumination * 100).rounded()))%")
+            }
+        }
+    }
+
+    private func periodBlock(_ p: ForecastPeriod) -> some View {
+        Block(title: p.name.isEmpty ? (p.isDay ? "Day" : "Night") : p.name) {
+            HStack { WXIcon(wx: p.wx, isDay: p.isDay, size: 26); Text(u.tStr(p.tempF)).font(.system(size: 28, weight: .light)); Spacer(); Label("\(Int(p.pop))%", systemImage: "drop.fill").foregroundStyle(.cyan).font(.system(size: 14, weight: .semibold)) }
+            Text(p.detailed).font(.system(size: 15)).fixedSize(horizontal: false, vertical: true)
+            if !p.windText.isEmpty { Label(p.windText, systemImage: "wind").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.75)) }
+        }
+    }
+
     // Single hour
     private func hour(_ p: ForecastPeriod) -> some View {
         let g = snap.grid, t = p.start.addingTimeInterval(60)
@@ -434,28 +513,36 @@ struct DetailSheet: View {
 
 struct RadarSheetBody: View {
     let snap: WeatherSnapshot
+    @State private var player = RadarPlayer()
     @State private var loop = true
-    @State private var image: UIImage?
-    @State private var failed = false
+    private var region: RadarRegion? { RadarRegion.of(lat: snap.lat, lon: snap.lon) }
     var body: some View {
         VStack(spacing: 12) {
-            Picker("Mode", selection: $loop) { Text("Loop").tag(true); Text("Latest").tag(false) }.pickerStyle(.segmented).accessibilityIdentifier("radar.sheet.mode")
-            ZStack {
-                Color.black.opacity(0.3)
-                if let image { AnimatedGIF(image: image) } else if failed { Text("Radar imagery is unavailable right now.").foregroundStyle(.white.opacity(0.7)) } else { ProgressView().tint(.white) }
+            if let region {
+                RadarPanel(snap: snap, player: player, region: region, interactive: true)
+                    .frame(height: 440).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.15), lineWidth: 1))
+                    .accessibilityIdentifier("radar.map")
+                HStack(spacing: 12) {
+                    Button { player.playing.toggle() } label: { Image(systemName: player.playing ? "pause.fill" : "play.fill").frame(width: 36, height: 36) }
+                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityIdentifier("radar.playpause")
+                    Slider(value: Binding(get: { Double(player.index) }, set: { player.playing = false; player.index = Int($0.rounded()) }), in: 0...Double(max(1, player.frames.count - 1)), step: 1)
+                        .tint(.white).disabled(player.frames.count < 2)
+                }
+                Block(title: "Legend") { RadarLegend() }
+            } else {
+                Picker("Mode", selection: $loop) { Text("Loop").tag(true); Text("Latest").tag(false) }.pickerStyle(.segmented)
+                RadarGIFView(station: snap.radarStation, loop: loop).aspectRatio(600.0 / 550.0, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
-            .aspectRatio(600.0 / 550.0, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             Block(title: "About this radar") {
-                StatRow(label: "Station", value: snap.radarStation ?? "—")
-                StatRow(label: "Product", value: "Base reflectivity (NWS RIDGE)")
+                StatRow(label: "Product", value: "Base reflectivity")
+                StatRow(label: "Coverage", value: region?.title ?? "Station \(snap.radarStation ?? "—")")
+                StatRow(label: "Frames", value: player.frames.isEmpty ? "—" : "\(player.frames.count) over about the last hour")
+                StatRow(label: "Nearest radar site", value: snap.radarStation ?? "—")
                 if let s = snap.radarStation, let url = URL(string: "https://radar.weather.gov/station/\(s)/standard") { Link("Open on radar.weather.gov", destination: url).font(.system(size: 15, weight: .semibold)) }
             }
         }
-        .task(id: loop) {
-            image = nil; failed = false
-            guard let s = snap.radarStation, let url = NWSClient.radarURL(station: s, loop: loop) else { failed = true; return }
-            var req = URLRequest(url: url); req.setValue("NWSWeatherApp/1.0 (iOS)", forHTTPHeaderField: "User-Agent")
-            if let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200, let img = GIFDecoder.decode(d) { image = img } else { failed = true }
-        }
+        .task(id: "\(snap.lat)") { if let region { await player.load(region) } }
+        .task { await player.run() }
     }
 }

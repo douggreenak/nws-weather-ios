@@ -30,6 +30,7 @@ struct RootView: View {
         }
         .environment(\.glassDark, min(0.34, 0.08 + max(0, palette.luminance - 0.33) * 0.9))
         .preferredColorScheme(.dark)
+        .onChange(of: sheet == nil) { _, closed in model.fx.suspended = !closed }
         .onPreferenceChange(FXSurfaceKey.self) { list in model.fx.surfaces = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b }) }
         .onChange(of: sky, initial: true) { _, s in model.fx.apply(s) }
         .onChange(of: model.effects, initial: true) { _, m in model.fx.mode = m }
@@ -45,11 +46,12 @@ struct RootView: View {
             if let s = UserDefaults.standard.string(forKey: "sheet") {   // demo/test hook: -sheet locations|settings|detail-wind|...
                 try? await Task.sleep(for: .seconds(6))
                 let k: [String: DetailKind] = ["detail-feels": .feels, "detail-wind": .wind, "detail-humidity": .humidity, "detail-pressure": .pressure, "detail-visibility": .visibility,
-                                               "detail-precip": .precip, "detail-clouds": .clouds, "detail-sun": .sun, "detail-moon": .moon, "detail-station": .station, "detail-radar": .radar]
+                                               "detail-precip": .precip, "detail-clouds": .clouds, "detail-sun": .sun, "detail-moon": .moon, "detail-station": .station, "detail-radar": .radar, "detail-temperature": .temperature]
                 switch s {
                 case "locations": sheet = .locations
                 case "settings": sheet = .settings
                 case "discussion": sheet = .discussion
+                case "detail-day": if let d = model.selectedSnapshot?.days.dropFirst().first { sheet = .detail(.day(d)) }
                 case "detail-hour": if let h = model.selectedSnapshot?.hourly.dropFirst(3).first { sheet = .detail(.hour(h)) }
                 default: if let d = k[s], model.selectedSnapshot != nil { sheet = .detail(d) }
                 }

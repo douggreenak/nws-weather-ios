@@ -53,6 +53,8 @@ struct LocationPage: View {
                 let c = snap.current
                 Text(units.tStr(c.tempF)).font(.system(size: 104, weight: .thin)).tracking(-2).padding(.leading, 18)
                     .accessibilityIdentifier("hero.temp").contentTransition(.numericText())
+                    .contentShape(Rectangle()).onTapGesture { openDetail(.temperature) }
+                    .accessibilityAddTraits(.isButton).accessibilityHint("Shows temperature details")
                 Text(model.sim?.title ?? c.text).font(.system(size: 22, weight: .medium)).accessibilityIdentifier("hero.condition")
                 if let d = snap.days.first { Text("H:\(units.tStr(d.hi))  L:\(units.tStr(d.lo))").font(.system(size: 20, weight: .medium)).padding(.top, 2).accessibilityIdentifier("hero.hilo") }
                 HStack(spacing: 14) {

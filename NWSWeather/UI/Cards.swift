@@ -132,6 +132,7 @@ struct RangeBar: View {
 }
 
 struct DailyCard: View {
+    @Environment(\.openDetail) private var openDetail
     let snap: WeatherSnapshot, units: Units, pid: String
     @State private var open: Set<String> = []
     var body: some View {
@@ -169,6 +170,13 @@ struct DailyCard: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("day.\(i)")
                     .accessibilityHint(open.contains(d.id) ? "Collapse details" : "Show day and night details")
+                    if open.contains(d.id) {
+                        Button { openDetail(.day(d)) } label: {
+                            HStack { Text("Full day details"); Spacer(); Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)) }
+                                .font(.system(size: 14, weight: .semibold)).padding(.vertical, 10).padding(.horizontal, 12)
+                                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }.buttonStyle(.plain).padding(.bottom, 8).accessibilityIdentifier("day.more.\(i)")
+                    }
                 }
             }
         }
@@ -213,43 +221,35 @@ enum GIFDecoder {
 struct RadarCard: View {
     @Environment(\.openDetail) private var openDetail
     let snap: WeatherSnapshot, pid: String
+    @State private var player = RadarPlayer()
     @State private var loop = true
-    @State private var image: UIImage?
-    @State private var failed = false
-    @State private var loadingImg = false
-    private var url: URL? { snap.radarStation.flatMap { NWSClient.radarURL(station: $0, loop: loop) } }
+    private var region: RadarRegion? { RadarRegion.of(lat: snap.lat, lon: snap.lon) }
     var body: some View {
         GlassCard(id: "\(pid).radar") {
             VStack(alignment: .leading, spacing: 0) {
-                CardTitle(icon: "dot.radiowaves.left.and.right", text: "Radar · \(snap.radarStation ?? "n/a")", trailing: AnyView(
+                CardTitle(icon: "dot.radiowaves.left.and.right", text: "Radar", trailing: AnyView(
                     Picker("Radar mode", selection: $loop) { Text("Loop").tag(true); Text("Latest").tag(false) }
                         .pickerStyle(.segmented).frame(width: 130).accessibilityIdentifier("radar.mode")))
-                ZStack {
-                    Color.black.opacity(0.3)
-                    if let image { AnimatedGIF(image: image).transition(.opacity) }
-                    else if failed || url == nil { Text("Radar imagery is unavailable for this location right now.").font(.system(size: 14)).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center).padding() }
-                    else { ProgressView().tint(.white) }
+                Group {
+                    if let region { RadarPanel(snap: snap, player: player, region: region) }
+                    else { RadarGIFView(station: snap.radarStation, loop: loop) }
                 }
-                .aspectRatio(600.0 / 550.0, contentMode: .fit)
+                .frame(height: 280)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(.white.opacity(0.2), lineWidth: 1))
                 .overlay(alignment: .bottomTrailing) { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 12, weight: .bold)).padding(8).background(.black.opacity(0.4), in: Circle()).padding(8) }
                 .contentShape(Rectangle()).onTapGesture { openDetail(.radar) }
                 .accessibilityAddTraits(.isButton).accessibilityIdentifier("radar.image")
-                Text("Source: NWS radar.weather.gov").font(.system(size: 11)).foregroundStyle(.white.opacity(0.55)).padding(.top, 8)
+                HStack {
+                    Text("NWS radar · \(region?.title ?? snap.radarStation ?? "n/a")").font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                    if region != nil { RadarLegend(compact: true).frame(width: 130) }
+                }.padding(.top, 8)
             }
         }
-        .task(id: url) { await fetch() }
-    }
-    private func fetch() async {
-        guard let url else { return }
-        failed = false; image = nil
-        var req = URLRequest(url: url); req.setValue("NWSWeatherApp/1.0 (iOS)", forHTTPHeaderField: "User-Agent"); req.cachePolicy = .reloadRevalidatingCacheData
-        do {
-            let (d, r) = try await URLSession.shared.data(for: req)
-            guard (r as? HTTPURLResponse)?.statusCode == 200, let img = GIFDecoder.decode(d) else { failed = true; return }
-            withAnimation { image = img }
-        } catch is CancellationError {} catch { failed = true }
+        .task(id: "\(snap.lat),\(snap.lon)") { if let region { await player.load(region) } }
+        .task(id: snap.lat) { await player.run() }
+        .onChange(of: loop) { _, v in player.playing = v; if !v { player.index = max(0, player.frames.count - 1) } }
     }
 }
 
@@ -283,6 +283,7 @@ struct ForecastTextCard: View {
 // MARK: - Trend chart
 
 struct ChartCard: View {
+    @Environment(\.openDetail) private var openDetail
     let snap: WeatherSnapshot, units: Units, pid: String
     enum Mode: String, CaseIterable { case temp = "Temp", precip = "Precip", wind = "Wind" }
     @State private var mode: Mode = .temp
@@ -321,6 +322,7 @@ struct ChartCard: View {
                 }
                 .chartYAxis { AxisMarks(position: .trailing) { _ in AxisGridLine().foregroundStyle(.white.opacity(0.12)); AxisValueLabel().foregroundStyle(.white.opacity(0.7)) } }
                 .frame(height: 170)
+                .contentShape(Rectangle()).onTapGesture { openDetail(mode == .temp ? .temperature : mode == .precip ? .precip : .wind) }
                 .accessibilityIdentifier("chart.view")
                 Text(mode == .temp ? "Temperature (\(units.temp.rawValue))" : mode == .precip ? "Chance of precipitation (%)" : "Wind speed (\(units.speedUnit))")
                     .font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).padding(.top, 6)
