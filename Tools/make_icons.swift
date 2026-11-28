@@ -1,79 +1,81 @@
 import CoreGraphics
+import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 import Foundation
 
+// App icon: three stacked panes of frosted glass over soft colour. Each pane really blurs whatever is behind it
+// (Core Image Gaussian blur of the canvas so far), then adds a faint tint, fine grain and light-catching edges.
 let S = 1024.0
 let cs = CGColorSpaceCreateDeviceRGB()
+let ci = CIContext()
 func col(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1) -> CGColor { CGColor(red: r, green: g, blue: b, alpha: a) }
 func grad(_ cols: [CGColor], _ locs: [CGFloat]? = nil) -> CGGradient { CGGradient(colorsSpace: cs, colors: cols as CFArray, locations: locs ?? (0..<cols.count).map { CGFloat($0) / CGFloat(max(1, cols.count - 1)) })! }
+func rr(_ r: CGRect, _ k: CGFloat) -> CGPath { CGPath(roundedRect: r, cornerWidth: k, cornerHeight: k, transform: nil) }
 
-func cloudPath(dx: Double = 0, dy: Double = 0, scale k: Double = 1) -> CGPath {
-    func e(_ x: Double, _ y: Double, _ r: Double) -> CGPath { CGPath(ellipseIn: CGRect(x: (x - 512) * k + 512 + dx - r * k, y: (y - 512) * k + 512 + dy - r * k, width: r * 2 * k, height: r * 2 * k), transform: nil) }
-    let base = CGPath(roundedRect: CGRect(x: (200 - 512) * k + 512 + dx, y: (262 - 512) * k + 512 + dy, width: 640 * k, height: 262 * k), cornerWidth: 131 * k, cornerHeight: 131 * k, transform: nil)
-    return base.union(e(340, 400, 128)).union(e(530, 468, 178)).union(e(712, 408, 124))
+func blurred(_ img: CGImage, radius: Double) -> CGImage {
+    let src = CIImage(cgImage: img).clampedToExtent()
+    let f = CIFilter(name: "CIGaussianBlur")!; f.setValue(src, forKey: kCIInputImageKey); f.setValue(radius, forKey: kCIInputRadiusKey)
+    return ci.createCGImage(f.outputImage!, from: CGRect(x: 0, y: 0, width: img.width, height: img.height))!
+}
+func grain(alpha: Double) -> CGImage {
+    let n = CIFilter(name: "CIRandomGenerator")!.outputImage!
+    let m = CIFilter(name: "CIColorMatrix")!
+    m.setValue(n, forKey: kCIInputImageKey)
+    m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputRVector"); m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputGVector"); m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBVector")
+    m.setValue(CIVector(x: 0.6, y: 0.6, z: 0.6, w: 0), forKey: "inputAVector"); m.setValue(CIVector(x: 1, y: 1, z: 1, w: 0), forKey: "inputBiasVector")
+    let g = m.outputImage!.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+    let faded = g.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha)])
+    return ci.createCGImage(faded, from: CGRect(x: 0, y: 0, width: 1024, height: 1024))!
 }
 
 func render(_ name: String, _ mode: String) {
     let ctx = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     let dark = mode == "dark", tint = mode == "tinted"
-    // ---- background
-    let bg: [CGColor] = tint ? [col(0.16,0.16,0.17), col(0.03,0.03,0.04)]
-        : dark ? [col(0.13,0.17,0.40), col(0.03,0.05,0.18)]
-        : [col(0.45,0.78,1.0), col(0.10,0.45,0.95)]
-    ctx.drawLinearGradient(grad(bg), start: CGPoint(x: 300, y: S), end: CGPoint(x: 700, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-    // soft light pooling from the top-left, like light entering a glass slab
-    ctx.drawRadialGradient(grad([col(1,1,1, dark ? 0.16 : 0.38), col(1,1,1,0)]), startCenter: CGPoint(x: 220, y: 900), startRadius: 0, endCenter: CGPoint(x: 220, y: 900), endRadius: 760, options: [])
-
-    // ---- sun / moon orb
-    let c = CGPoint(x: 690, y: 690), R = 150.0
-    let halo: [CGColor] = tint ? [col(1,1,1,0.35), col(1,1,1,0)] : dark ? [col(0.7,0.8,1.0,0.5), col(0.7,0.8,1.0,0)] : [col(1.0,0.92,0.55,0.95), col(1.0,0.78,0.25,0)]
-    ctx.drawRadialGradient(grad(halo), startCenter: c, startRadius: R * 0.6, endCenter: c, endRadius: 430, options: [.drawsBeforeStartLocation])
-    ctx.saveGState()
-    ctx.addEllipse(in: CGRect(x: c.x - R, y: c.y - R, width: R * 2, height: R * 2)); ctx.clip()
-    if dark { ctx.addRect(CGRect(x: 0, y: 0, width: S, height: S)); ctx.addEllipse(in: CGRect(x: c.x - 62, y: c.y - 92, width: 270, height: 270)); ctx.clip(using: .evenOdd) }
-    let orb: [CGColor] = tint ? [col(1,1,1), col(0.7,0.7,0.7)] : dark ? [col(1.0,0.99,0.93), col(0.78,0.82,0.95)] : [col(1.0,0.98,0.72), col(1.0,0.66,0.12)]
-    ctx.drawRadialGradient(grad(orb), startCenter: CGPoint(x: c.x - R * 0.35, y: c.y + R * 0.4), startRadius: 0, endCenter: c, endRadius: R * 1.25, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-    ctx.restoreGState()
-    if dark {
-        ctx.setFillColor(col(1,1,1,0.9))
-        for (x,y,r) in [(160.0,840.0,7.0),(330,910,5),(470,800,4),(110,640,5),(900,440,6),(560,950,4),(920,890,5),(240,720,3.5)] { ctx.fillEllipse(in: CGRect(x: x-r, y: y-r, width: r*2, height: r*2)) }
+    // ---- backdrop: deep sky gradient with a few soft colour pools for the glass to pick up
+    let bg: [CGColor] = tint ? [col(0.20,0.20,0.21), col(0.04,0.04,0.05)]
+        : dark ? [col(0.10,0.13,0.34), col(0.02,0.03,0.12)]
+        : [col(0.36,0.70,1.0), col(0.07,0.30,0.86)]
+    ctx.drawLinearGradient(grad(bg), start: CGPoint(x: 200, y: S), end: CGPoint(x: 800, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    func pool(_ x: Double, _ y: Double, _ r: Double, _ c: CGColor) {
+        let c0 = c.copy(alpha: 0)!
+        ctx.drawRadialGradient(grad([c, c0]), startCenter: CGPoint(x: x, y: y), startRadius: 0, endCenter: CGPoint(x: x, y: y), endRadius: r, options: [])
     }
+    if tint { pool(720, 730, 330, col(1,1,1,0.55)); pool(300, 290, 300, col(0.8,0.8,0.8,0.3)) }
+    else if dark { pool(800, 800, 320, col(0.6,0.68,1.0,0.9)); pool(240, 250, 300, col(0.6,0.25,0.9,0.7)); pool(840, 260, 240, col(0.2,0.5,1.0,0.4)) }
+    else { pool(800, 800, 300, col(1.0,0.80,0.30,1.0)); pool(240, 250, 300, col(0.1,0.95,0.9,0.85)); pool(860, 230, 260, col(0.95,0.45,0.85,0.6)); pool(150, 800, 220, col(0.3,0.5,1.0,0.5)) }
 
-    // ---- glass cloud
-    let cloud = cloudPath()
-    // soft shadow cast onto the background
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -34), blur: 60, color: col(0.0, 0.05, 0.35, dark ? 0.75 : 0.42))
-    ctx.addPath(cloud); ctx.setFillColor(col(1,1,1,0.5)); ctx.fillPath()
-    ctx.restoreGState()
-    // body: translucent gradient so the sky/orb shows slightly through
-    ctx.saveGState()
-    ctx.addPath(cloud); ctx.clip()
-    let body: [CGColor] = tint ? [col(1,1,1,0.95), col(0.8,0.8,0.8,0.9)]
-        : dark ? [col(0.86,0.92,1.0,0.92), col(0.52,0.62,0.95,0.82)]
-        : [col(1,1,1,0.97), col(0.80,0.90,1.0,0.88)]
-    ctx.drawLinearGradient(grad(body), start: CGPoint(x: 0, y: 650), end: CGPoint(x: 0, y: 240), options: [])
-    // inner light: broad bloom at upper left
-    ctx.drawRadialGradient(grad([col(1,1,1,0.85), col(1,1,1,0)]), startCenter: CGPoint(x: 400, y: 600), startRadius: 0, endCenter: CGPoint(x: 400, y: 600), endRadius: 280, options: [])
-    // refracted colour along the bottom edge
-    ctx.drawLinearGradient(grad([col(tint ? 0.6 : 0.25, tint ? 0.6 : 0.55, tint ? 0.6 : 1.0, 0.0), col(tint ? 0.6 : 0.25, tint ? 0.6 : 0.55, tint ? 0.6 : 1.0, dark ? 0.55 : 0.4)]), start: CGPoint(x: 0, y: 380), end: CGPoint(x: 0, y: 250), options: [])
-    // curved specular streak across the top lobe
-    ctx.saveGState()
-    ctx.setBlendMode(.plusLighter)
-    ctx.addEllipse(in: CGRect(x: 395, y: 575, width: 270, height: 110)); ctx.clip()
-    ctx.drawLinearGradient(grad([col(1,1,1,0.0), col(1,1,1,0.5)]), start: CGPoint(x: 0, y: 575), end: CGPoint(x: 0, y: 685), options: [])
-    ctx.restoreGState()
-    ctx.restoreGState()
-    // rim light: bright on top, fading toward the base
-    ctx.saveGState()
-    ctx.addPath(cloud); ctx.setLineWidth(9); ctx.replacePathWithStrokedPath(); ctx.clip()
-    ctx.drawLinearGradient(grad([col(1,1,1,0.95), col(1,1,1,0.55), col(1,1,1,0.18)], [0, 0.55, 1]), start: CGPoint(x: 0, y: 650), end: CGPoint(x: 0, y: 250), options: [])
-    ctx.restoreGState()
-    // thin inner edge for depth
-    ctx.saveGState()
-    ctx.addPath(cloudPath(dx: 0, dy: 0, scale: 0.975)); ctx.setLineWidth(2.5); ctx.setStrokeColor(col(1,1,1,0.28)); ctx.strokePath()
-    ctx.restoreGState()
+    // ---- three panes, back to front
+    let size = 540.0, r: CGFloat = 150
+    let panes: [CGRect] = (0..<3).map { i in CGRect(x: 130 + Double(i) * 110, y: 118 + Double(i) * 110, width: size, height: size) }
+    let noise = grain(alpha: dark ? 0.012 : 0.028)
+    for (i, rect) in panes.enumerated() {
+        let path = rr(rect, r)
+        let behind = ctx.makeImage()!
+        let frosted = blurred(behind, radius: 38)
+        // shadow cast by the pane onto what's behind
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -26), blur: 48, color: col(0, 0.03, 0.25, dark ? 0.6 : 0.34))
+        ctx.addPath(path); ctx.setFillColor(col(0.5, 0.6, 0.9, 1)); ctx.fillPath()
+        ctx.restoreGState()
+        ctx.saveGState()
+        ctx.addPath(path); ctx.clip()
+        ctx.draw(frosted, in: CGRect(x: 0, y: 0, width: S, height: S))
+        // frost: milky tint, brighter toward the top-left, plus grain
+        let a0 = dark ? 0.10 : 0.22, a1 = dark ? 0.02 : 0.04
+        ctx.drawLinearGradient(grad([col(1,1,1,a0), col(1,1,1,a1)]), start: CGPoint(x: rect.minX, y: rect.maxY), end: CGPoint(x: rect.maxX, y: rect.minY), options: [])
+        ctx.draw(noise, in: CGRect(x: 0, y: 0, width: S, height: S))
+        // soft inner glow hugging the edge
+        ctx.addPath(path); ctx.setLineWidth(20); ctx.setStrokeColor(col(1,1,1,dark ? 0.10 : 0.16)); ctx.replacePathWithStrokedPath(); ctx.clip()
+        ctx.drawLinearGradient(grad([col(1,1,1,1), col(1,1,1,0.0)]), start: CGPoint(x: rect.minX, y: rect.maxY), end: CGPoint(x: rect.maxX, y: rect.minY), options: [])
+        ctx.restoreGState()
+        // edge: bright where light hits (top-left), fading to a faint line (bottom-right)
+        ctx.saveGState()
+        ctx.addPath(path); ctx.setLineWidth(4); ctx.replacePathWithStrokedPath(); ctx.clip()
+        ctx.drawLinearGradient(grad([col(1,1,1,0.9), col(1,1,1,0.3), col(1,1,1,0.15), col(1,1,1,0.45)], [0, 0.45, 0.75, 1]), start: CGPoint(x: rect.minX, y: rect.maxY), end: CGPoint(x: rect.maxX, y: rect.minY), options: [])
+        ctx.restoreGState()
+        _ = i
+    }
 
     let url = URL(fileURLWithPath: name) as CFURL
     let d = CGImageDestinationCreateWithURL(url, UTType.png.identifier as CFString, 1, nil)!
