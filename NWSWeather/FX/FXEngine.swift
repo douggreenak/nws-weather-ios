@@ -41,6 +41,7 @@ private final class FrostArt {
     var crystals: [(path: Path, delay: Double)] = []
     var full = Path()
     var grain = Path()
+    var patches = Path()
     init(size: CGSize, radius: Double) {
         self.size = size; self.radius = radius
         let w = Double(size.width), h = Double(size.height), r = min(radius, min(w, h) / 2)
@@ -70,17 +71,25 @@ private final class FrostArt {
                 }
             }
         }
-        let n = max(8, Int(perim / 24))
-        for k in 0..<n {
-            let (pt, inward) = at((Double(k) + .random(in: 0...1)) / Double(n) * perim)
-            var c = Path(); let len = Double.random(in: 7...min(28, min(w, h) * 0.2))
-            fern(pt, inward + .random(in: -0.4...0.4), len, 0, &c)
-            crystals.append((c, .random(in: 0...0.55))); full.addPath(c)
+        // a few small, irregular crystals at random spots near the rim (not evenly spaced, not all the same size)
+        let n = max(3, Int(perim / 70))
+        for _ in 0..<n {
+            let (pt, inward) = at(.random(in: 0...perim))
+            let d = Double.random(in: 0...12)
+            let start = CGPoint(x: pt.x + cos(inward) * d, y: pt.y + sin(inward) * d)
+            var c = Path(); fern(start, inward + .random(in: -1.0...1.0), .random(in: 4...13), 1, &c)
+            crystals.append((c, .random(in: 0...0.7))); full.addPath(c)
         }
-        for _ in 0..<Int(perim / 4) {   // fine frosted grain, densest at the rim
-            let (pt, inward) = at(.random(in: 0...perim)); let d = pow(Double.random(in: 0...1), 2.2) * min(24, min(w, h) * 0.2)
-            let x = pt.x + cos(inward) * d + .random(in: -3...3), y = pt.y + sin(inward) * d + .random(in: -3...3)
-            grain.move(to: CGPoint(x: x, y: y)); grain.addLine(to: CGPoint(x: x + .random(in: -1.5...1.5), y: y + .random(in: -1.5...1.5)))
+        // soft uneven rime: little clusters of specks, thicker in some places than others
+        for _ in 0..<Int(perim / 26) {
+            let (pt, inward) = at(.random(in: 0...perim)); let dens = Int.random(in: 3...12), spread = Double.random(in: 3...11)
+            let reach = pow(Double.random(in: 0...1), 1.8) * min(26, min(w, h) * 0.18)
+            let cx = pt.x + cos(inward) * reach, cy = pt.y + sin(inward) * reach
+            for _ in 0..<dens {
+                let x = cx + .random(in: -spread...spread), y = cy + .random(in: -spread...spread)
+                grain.move(to: CGPoint(x: x, y: y)); grain.addLine(to: CGPoint(x: x + .random(in: -1...1), y: y + .random(in: -1...1)))
+                if Bool.random() { patches.addEllipse(in: CGRect(x: x - 1.5, y: y - 1.5, width: .random(in: 2...5), height: .random(in: 2...5))) }
+            }
         }
     }
 }
@@ -849,21 +858,22 @@ final class FXEngine {
         let f = st.frost
         let rr = Path(roundedRect: s.rect, cornerRadius: s.radius, style: .continuous)
         var c = ctx; c.clip(to: rr)
-        for (w, a) in [(24.0, 0.04), (14.0, 0.06), (7.0, 0.08), (3.0, 0.14)] {
+        for (w, a) in [(20.0, 0.025), (10.0, 0.035), (4.0, 0.06)] {
             c.stroke(rr, with: .color(Color(red: 0.93, green: 0.97, blue: 1).opacity(a * min(1, f * 1.3))), lineWidth: w * (0.35 + 0.65 * f))
         }
         c.translateBy(x: s.rect.minX, y: s.rect.minY)
-        c.stroke(art.grain, with: .color(.white.opacity(0.5 * f)), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+        c.fill(art.patches, with: .color(.white.opacity(0.07 * f)))
+        c.stroke(art.grain, with: .color(.white.opacity(0.4 * f)), style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
         let grown = f * 1.6
         if grown >= 1.55 {
-            c.stroke(art.full, with: .color(.white.opacity(0.08 * f)), style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
-            c.stroke(art.full, with: .color(Color(red: 0.95, green: 0.98, blue: 1).opacity(0.55)), style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round))
+            c.stroke(art.full, with: .color(.white.opacity(0.05 * f)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+            c.stroke(art.full, with: .color(Color(red: 0.95, green: 0.98, blue: 1).opacity(0.4)), style: StrokeStyle(lineWidth: 0.7, lineCap: .round, lineJoin: .round))
         } else {
             for cr in art.crystals {
                 let k = clamp(grown - cr.delay); if k < 0.02 { continue }
                 let p = k >= 1 ? cr.path : cr.path.trimmedPath(from: 0, to: k)
-                c.stroke(p, with: .color(.white.opacity(0.08 * f)), style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
-                c.stroke(p, with: .color(Color(red: 0.95, green: 0.98, blue: 1).opacity(0.55)), style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round))
+                c.stroke(p, with: .color(.white.opacity(0.05 * f)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                c.stroke(p, with: .color(Color(red: 0.95, green: 0.98, blue: 1).opacity(0.4)), style: StrokeStyle(lineWidth: 0.7, lineCap: .round, lineJoin: .round))
             }
         }
     }
