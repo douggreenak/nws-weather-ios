@@ -21,6 +21,7 @@
 		36D2CDB63FCF18490ED14C00 /* Radar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23C12F9143636310D6AC1D0E /* Radar.swift */; };
 		37457DE7EE2A8C40E5B0E424 /* NWSClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 087F15DF9BB554E915815F29 /* NWSClient.swift */; };
 		3B2F629DA773FE9187AD1BD0 /* Units.swift in Sources */ = {isa = PBXBuildFile; fileRef = F806CC0CA6F3B9D85FB9271A /* Units.swift */; };
+		4B5CAECE197FC51B4415E165 /* Aviation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 308E0FB2210E3B040F07F3DD /* Aviation.swift */; };
 		4FA4011F89EA5B95315DF336 /* WeatherSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D54027CD7D390F910ECA5EB2 /* WeatherSummary.swift */; };
 		50121E84A8FBA65AA3B3BD1A /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AB62AA47060F671AFBA7077 /* RootView.swift */; };
 		54732AFAB0AE761499DAFE9E /* Condition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2237DF2B262CF4C33EEFEBA2 /* Condition.swift */; };
@@ -29,6 +30,7 @@
 		5E05D6DF2CA7B9D2DA88D072 /* PlaceEntity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D7F8BF359BB025227D98A91 /* PlaceEntity.swift */; };
 		60ACDFEC17F4295F1599CB4E /* Shake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ECD52EC8AB9F94049BDE50F /* Shake.swift */; };
 		62BA3CCF0F0D20393002302E /* Astro.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2BDAEF8F0483F5438DC1B80 /* Astro.swift */; };
+		664167F35ECADB9CC3D027BE /* AviationClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9F7AF39BBEBFD1AC6539DBF /* AviationClient.swift */; };
 		66E3AFF6C5649E1EA34DE57E /* NWSClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 087F15DF9BB554E915815F29 /* NWSClient.swift */; };
 		6789D26EF0805D0347839FB2 /* Tilt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A223F5FD39FA8DDCCBE6840 /* Tilt.swift */; };
 		6C2371B95C764971ECCCD8B2 /* RadarRegion.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF84E6960DB137AEC971D44A /* RadarRegion.swift */; };
@@ -50,9 +52,11 @@
 		9BBA028A36E6D057902BD4F8 /* WidgetModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BDB518A2AE22206D8346B8 /* WidgetModel.swift */; };
 		9ECA06DD1E73C5B486D6EEC9 /* SkyTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B68C3BD1C88FB9D821EF553 /* SkyTheme.swift */; };
 		A27B576093E7F3783FB49E79 /* Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C3DFA67585E441EC2E56B4C /* Sheets.swift */; };
+		A8B90DFBBFC7E5E28F3333DE /* Aviation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 308E0FB2210E3B040F07F3DD /* Aviation.swift */; };
 		AAAF3AD20CC37AE8C69AA830 /* FXEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83782B4C976788A0AFD833C5 /* FXEngine.swift */; };
 		ABCADBCFB546BD3957522336 /* PlaceEntity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D7F8BF359BB025227D98A91 /* PlaceEntity.swift */; };
 		AF1336B965AA989938A8BC95 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1753E04DC8302587D04BAD91 /* Theme.swift */; };
+		B006FE35D1F5F0070552DB1E /* AviationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9178E0C0370A6E33E14B755 /* AviationViews.swift */; };
 		B1775537E8AACADB00BB4ABA /* Units.swift in Sources */ = {isa = PBXBuildFile; fileRef = F806CC0CA6F3B9D85FB9271A /* Units.swift */; };
 		B183ED43C86D18452DDBCB86 /* WeatherIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26459A070F7C5F34F71B73D9 /* WeatherIntents.swift */; };
 		B2F9D602EF6A6405A553B767 /* Units.swift in Sources */ = {isa = PBXBuildFile; fileRef = F806CC0CA6F3B9D85FB9271A /* Units.swift */; };
@@ -77,6 +81,7 @@
 		E81B0292FAD2EB4C49E6A857 /* RadarRegion.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF84E6960DB137AEC971D44A /* RadarRegion.swift */; };
 		ED12E7714C083BCDCA4C9767 /* WeatherSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D54027CD7D390F910ECA5EB2 /* WeatherSummary.swift */; };
 		ED2715466202F6D8B59CAAAA /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B47DA8D78B585298EEC68C22 /* AppModel.swift */; };
+		F04D849106B644F6E61219AB /* AviationClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9F7AF39BBEBFD1AC6539DBF /* AviationClient.swift */; };
 		F21CA4C5851B58E85D837F35 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1406BFFCCE9676D595466E2D /* Models.swift */; };
 		F2FE26450051D29A20473642 /* WidgetModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BDB518A2AE22206D8346B8 /* WidgetModel.swift */; };
 		F3AFA6A0F769A83C51613413 /* NWSWeatherWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BAC7011A166CD98D9B1C6867 /* NWSWeatherWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -134,6 +139,7 @@
 		2C647E6FF193CDD072FC0C8C /* OpenMeteo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenMeteo.swift; sourceTree = "<group>"; };
 		2D7F8BF359BB025227D98A91 /* PlaceEntity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceEntity.swift; sourceTree = "<group>"; };
 		2FE9A281577B11FA143CE0BE /* NWSWeather.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NWSWeather.entitlements; sourceTree = "<group>"; };
+		308E0FB2210E3B040F07F3DD /* Aviation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Aviation.swift; sourceTree = "<group>"; };
 		3BE8241CC2AE038AB8DD6E55 /* LocationPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationPage.swift; sourceTree = "<group>"; };
 		3E7139FF3D4C61B2BACF0482 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		3ECD52EC8AB9F94049BDE50F /* Shake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shake.swift; sourceTree = "<group>"; };
@@ -163,7 +169,9 @@
 		C9208A76BA9F6161CFEB8CDA /* FXViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FXViews.swift; sourceTree = "<group>"; };
 		CF712E41254F6577885F0DE7 /* WeatherLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherLoader.swift; sourceTree = "<group>"; };
 		D54027CD7D390F910ECA5EB2 /* WeatherSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherSummary.swift; sourceTree = "<group>"; };
+		D9178E0C0370A6E33E14B755 /* AviationViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AviationViews.swift; sourceTree = "<group>"; };
 		E74D311A562B65F2D23D495D /* LocationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationService.swift; sourceTree = "<group>"; };
+		E9F7AF39BBEBFD1AC6539DBF /* AviationClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AviationClient.swift; sourceTree = "<group>"; };
 		F4A727704CB0CD378BF739D5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		F806CC0CA6F3B9D85FB9271A /* Units.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Units.swift; sourceTree = "<group>"; };
 		FAE0CFE35A66F7A225F1F10B /* WeatherWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherWidget.swift; sourceTree = "<group>"; };
@@ -210,6 +218,7 @@
 		4E4641268883F30DF989240C /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				D9178E0C0370A6E33E14B755 /* AviationViews.swift */,
 				A7E78DF86A08D6A2037062F4 /* Cards.swift */,
 				116D5EC013A34050F9995713 /* Details.swift */,
 				7E0932D4166FE2AC13A69DB5 /* HoldToInspect.swift */,
@@ -277,6 +286,8 @@
 			children = (
 				B47DA8D78B585298EEC68C22 /* AppModel.swift */,
 				A2BDAEF8F0483F5438DC1B80 /* Astro.swift */,
+				308E0FB2210E3B040F07F3DD /* Aviation.swift */,
+				E9F7AF39BBEBFD1AC6539DBF /* AviationClient.swift */,
 				2237DF2B262CF4C33EEFEBA2 /* Condition.swift */,
 				E74D311A562B65F2D23D495D /* LocationService.swift */,
 				1406BFFCCE9676D595466E2D /* Models.swift */,
@@ -472,6 +483,8 @@
 			files = (
 				ED2715466202F6D8B59CAAAA /* AppModel.swift in Sources */,
 				F928B42719CFD55F7946FB76 /* Astro.swift in Sources */,
+				4B5CAECE197FC51B4415E165 /* Aviation.swift in Sources */,
+				F04D849106B644F6E61219AB /* AviationClient.swift in Sources */,
 				CA0FD18DA3C44659E0A8FE4C /* Condition.swift in Sources */,
 				AAAF3AD20CC37AE8C69AA830 /* FXEngine.swift in Sources */,
 				C97D484890D8244D2167211A /* FXViews.swift in Sources */,
@@ -524,6 +537,9 @@
 			files = (
 				6D62733EEFA074EA975A2F48 /* AppModel.swift in Sources */,
 				891527190AC6E4962F3178CF /* Astro.swift in Sources */,
+				A8B90DFBBFC7E5E28F3333DE /* Aviation.swift in Sources */,
+				664167F35ECADB9CC3D027BE /* AviationClient.swift in Sources */,
+				B006FE35D1F5F0070552DB1E /* AviationViews.swift in Sources */,
 				B7FC425AED6408334B53FC29 /* Cards.swift in Sources */,
 				BBD02AB3FE0BC1DF7167F170 /* Condition.swift in Sources */,
 				E383058DE83145BE2A42F36E /* Details.swift in Sources */,

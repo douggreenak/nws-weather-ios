@@ -131,6 +131,11 @@ final class AppModel {
         return h
     }
 
+    func loadAviation(for place: Place) async -> AviationBundle? {
+        guard let snap = snapshots[place.id], snap.usesNWS, let id = snap.current.stationId else { return nil }
+        return await client.loadAviation(stationId: id, lat: snap.lat, lon: snap.lon)
+    }
+
     func loadQuick(_ place: Place) async {
         if let s = snapshots[place.id] { quick[place.id] = (s.current.tempF, s.current.wx, Astro.sunAltitude(Date(), lat: place.lat, lon: place.lon) > -1); return }
         if place.usesNWS, let q = await client.quickLook(lat: place.lat, lon: place.lon) { quick[place.id] = q }

@@ -380,6 +380,52 @@ final class NWSWeatherTests: XCTestCase {
         XCTAssertLessThanOrEqual(mid.max() ?? 99, 8)
         XCTAssertGreaterThan((mid.max() ?? 0) - (mid.min() ?? 0), 1.5, "the top of a full pile is still uneven")
     }
+    // MARK: Aviation text
+    private var ak: TimeZone { TimeZone(identifier: "America/Anchorage")! }
+    private var aviationNow: Date { ISO8601DateFormatter().date(from: "2026-11-28T18:10:00Z")! }
+    func testMETARDecodesToPlainEnglish() {
+        let raw = "METAR PANC 281753Z COR VRB06KT 10SM FEW050 00/M03 A2995 RMK AO2 SLP144 4/010 T00001033 10011 21011 53018 $"
+        let t = Aviation.decodeMETAR(raw, tz: ak, now: aviationNow).map(\.text).joined(separator: "\n").lowercased()
+        XCTAssertTrue(t.contains("wind variable at 6 knots"), t)
+        XCTAssertTrue(t.contains("visibility 10 miles"), t)
+        XCTAssertTrue(t.contains("few clouds at 5,000 ft"), t)
+        XCTAssertTrue(t.contains("temperature 0 °c (32 °f), dew point -3 °c (27 °f)"), t)
+        XCTAssertTrue(t.contains("29.95 inhg"), t)
+        XCTAssertTrue(t.contains("vfr"), t)
+        XCTAssertTrue(t.contains("sea-level pressure 1014.4 hpa"), t)
+        let snow = Aviation.decodeMETAR("METAR PAFA 281753Z 02008G15KT 1 1/2SM -SN BR OVC008 M10/M12 A2990", tz: ak, now: aviationNow).map(\.text).joined(separator: "\n").lowercased()
+        XCTAssertTrue(snow.contains("gusting to 15 knots"), snow); XCTAssertTrue(snow.contains("light snow"), snow)
+        XCTAssertTrue(snow.contains("visibility 1 1/2 miles"), snow); XCTAssertTrue(snow.contains("ifr"), snow)
+    }
+    func testTAFDecodes() {
+        let raw = "TAF PANC 281722Z 2818/2924 16007KT P6SM FEW020\n  FM282300 02004KT P6SM SCT250\n  FM290600 01003KT P6SM VCFG FEW004 SCT200\n  TEMPO 2900/2903 1SM -SN BKN008"
+        let l = Aviation.decodeTAF(raw, tz: ak, now: aviationNow)
+        let t = l.map(\.text).joined(separator: "\n")
+        XCTAssertTrue(t.contains("Terminal forecast for PANC"), t)
+        XCTAssertEqual(l.filter { $0.kind == .zone }.count, 4, "base + two FM groups + TEMPO")
+        XCTAssertTrue(t.lowercased().contains("fog in the vicinity"), t)
+        XCTAssertTrue(t.contains("Temporarily"), t)
+    }
+    func testAdvisoryDecodes() {
+        let raw = "000\nWAAK49 PAWU 281318\nWA9O  \nFAIS WA 281315\nAIRMET SIERRA FOR IFR AND MT OBSC VALID UNTIL 282115\n.\nTANANA VLY FC\nW PABI OCNL VIS BLW 3SM -SN BR. NC.\n.\nTANANA VLY FC\nTIL 19Z SW PAMH-PAOR LN OCNL MOD TURB FL200-FL380. WKN.\n"
+        let l = Aviation.decodeAdvisory(raw, tz: ak, now: aviationNow)
+        let t = l.map(\.text).joined(separator: "\n")
+        XCTAssertTrue(t.contains("AIRMET Sierra"), t)
+        XCTAssertTrue(t.contains("Valid until"), t)
+        XCTAssertTrue(t.contains("visibility below 3 miles"), t)
+        XCTAssertTrue(t.contains("light snow mist"), t); XCTAssertTrue(t.contains("Tanana Valley (zone FC)"), t); XCTAssertTrue(t.contains("No change"), t)
+        XCTAssertTrue(t.contains("20,000–38,000 ft"), t); XCTAssertTrue(t.contains("Until 19:00 UTC"), t)
+        XCTAssertFalse(t.contains("WAAK49"))
+        XCTAssertEqual(l.filter { $0.kind == .zone }.count, 2)
+    }
+    func testAirmetRegions() {
+        XCTAssertEqual(Aviation.airmetCodes(lat: 64.8, lon: -147.7), ["WA9"])   // Fairbanks
+        XCTAssertEqual(Aviation.airmetCodes(lat: 61.2, lon: -149.9), ["WA8"])   // Anchorage
+        XCTAssertEqual(Aviation.airmetCodes(lat: 58.3, lon: -134.4), ["WA7"])   // Juneau
+        XCTAssertEqual(Aviation.airmetCodes(lat: 41.9, lon: -87.6), ["WA3"])    // Chicago
+        XCTAssertEqual(Aviation.airmetCodes(lat: 34.0, lon: -118.2), ["WA6"])   // Los Angeles
+        XCTAssertEqual(Aviation.airmetCodes(lat: 42.4, lon: -71.1), ["WA1"])    // Boston
+    }
     func testThunderFlashes() {
         let e = makeEngine(.thunder); _ = sim(e, seconds: 40, from: Date())
         XCTAssertGreaterThan(e.stats.flashes, 0)

@@ -173,6 +173,7 @@ struct DetailSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var history: [ObsPoint] = []
+    @State private var aviation: AviationBundle?
     private var u: Units { model.units }
     private var tz: TimeZone { snap.timeZone }
     private var c: CurrentConditions { snap.current }
@@ -184,6 +185,7 @@ struct DetailSheet: View {
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("btn.done") } }
+            .task(id: "av") { if case .station = kind { aviation = await model.loadAviation(for: place) } }
             .task { if case .hour = kind {} else { history = model.history[place.id] ?? [] ; if history.isEmpty { history = await model.loadHistory(for: place) } } }
         }
         .accessibilityIdentifier("sheet.detail.\(kind.id.prefix(8))")
@@ -437,6 +439,19 @@ struct DetailSheet: View {
                 StatRow(label: "Wind", value: "\(c.windDeg.map { cardinal($0) + " " } ?? "")\(u.speedStr(c.windMph))")
                 StatRow(label: "Pressure", value: c.pressurePa.map { "\(u.pressure($0)) \(u.pressureUnit)" } ?? "—")
                 StatRow(label: "Visibility", value: c.visibilityM.map { "\(u.visibility($0)) \(u.distUnit)" } ?? "—")
+            }
+            if let av = aviation {
+                if let m = av.metar {
+                    AviationTextBlock(title: "METAR · latest report", subtitle: av.metarTime.map { "Observed \(Fmt.stamp($0, tz)) · \(Fmt.rel($0))" }, raw: m, plain: Aviation.decodeMETAR(m, tz: tz))
+                }
+                if let t = av.taf {
+                    AviationTextBlock(title: "TAF · terminal forecast", subtitle: "Forecast for the airport and its surroundings (about 5 statute miles).", raw: t, plain: Aviation.decodeTAF(t, tz: tz))
+                }
+                ForEach(av.advisories) { a in
+                    AviationTextBlock(title: a.title, subtitle: a.issued.map { "Issued \(Fmt.stamp($0, tz)) · NWS Aviation Weather" }, raw: a.text, plain: Aviation.decodeAdvisory(a.text, tz: tz))
+                }
+            } else if c.stationId != nil, snap.usesNWS {
+                Block(title: "Aviation weather") { HStack(spacing: 8) { ProgressView().tint(.white); Text("Loading METAR, TAF and AIRMETs…").foregroundStyle(.white.opacity(0.75)) } }
             }
             Block(title: "Forecast source") {
                 StatRow(label: "Forecast office", value: snap.office ?? "—")

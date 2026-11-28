@@ -130,3 +130,7 @@ rain cascade, lightning, shake-to-clear, off/reduced modes). `NWSWeatherUITests`
 ## License
 
 MIT. Weather data © U.S. National Weather Service (public domain).
+
+## Airport / Observation card: aviation text
+
+Tapping the Observation card also shows the raw aviation products for the station, each beside a plain-English reading: the latest METAR (NWS observation `rawMessage`), the TAF (NWS Aviation Weather Center, aviationweather.gov) and the regional AIRMET bulletins (api.weather.gov `WA0`–`WA9` products, chosen by location). Decoders live in `NWSWeather/Core/Aviation.swift`.
