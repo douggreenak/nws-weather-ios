@@ -161,10 +161,10 @@ final class FXEngine {
         if let o = old { st.wet = o.wet; for i in 0..<cols { st.snow[i] = o.snow[min(o.cols - 1, Int(Double(i) / Double(cols) * Double(o.cols)))] } }
         if let o = old, !o.icicles.isEmpty { st.icicles = o.icicles }
         else {
-            let n = max(3, Int((s.rect.width - s.radius * 2) / 26))
+            let n = max(2, Int((s.rect.width - s.radius * 2) / 62))
             st.icicles = (0..<n).map { i in
-                let target = 4 + pow(Double.random(in: 0...1), 1.8) * 17
-                return Surf.Icicle(u: (Double(i) + Double.random(in: 0.1...0.9)) / Double(n), len: target * cur.cold * 0.8, target: target, w: .random(in: 3.2...7), lean: .random(in: -0.12...0.12))
+                let target = 3 + pow(Double.random(in: 0...1), 2.2) * 10
+                return Surf.Icicle(u: (Double(i) + Double.random(in: 0.1...0.9)) / Double(n), len: target * cur.cold * 0.8, target: target, w: .random(in: 2.2...4.2), lean: .random(in: -0.12...0.12))
             }
         }
         let nd = max(2, Int((s.rect.width - s.radius * 2) / 78))
