@@ -295,13 +295,15 @@ final class FXEngine {
     }
 
     // MARK: Back layer drawing
+    /// A cumulus-style cluster: big puffs in the middle, smaller toward the edges, all resting on a flat base.
     private func newCloud(initial: Bool) -> Cloud {
-        let n = 6 + Int.random(in: 0...3)
+        let n = 7 + Int.random(in: 0...3)
         let blobs = (0..<n).map { i -> (Double, Double, Double) in
-            let u = Double(i) / Double(n - 1) - 0.5
-            return (u * .random(in: 0.8...1.0), .random(in: -0.12...0.1) + abs(u) * 0.25, .random(in: 0.2...0.38))
+            let u = Double(i) / Double(n - 1) - 0.5                    // -0.5…0.5 across the cloud
+            let r = (0.30 - abs(u) * 0.34) * .random(in: 0.8...1.15)   // taller in the middle
+            return (u * .random(in: 0.85...1.0), -r * 0.55 + .random(in: -0.03...0.03), max(0.08, r))
         }
-        return Cloud(x: initial ? .random(in: -0.2...1.2) : -0.35, y: .random(in: 0.02...0.5), w: .random(in: 150...320), v: .random(in: 0.004...0.012), a: 0, blobs: blobs)
+        return Cloud(x: initial ? .random(in: -0.2...1.2) : -0.4, y: .random(in: 0.04...0.42), w: .random(in: 200...380), v: .random(in: 0.004...0.011), a: 0, blobs: blobs)
     }
 
     func drawBack(_ ctx: inout GraphicsContext, size: CGSize, date: Date) {
@@ -363,13 +365,21 @@ final class FXEngine {
             if cl.x > 1.3 { cl.x = -0.35 }; if cl.x < -0.4 { cl.x = 1.3 }
             clouds[i] = cl
             if cl.a < 0.01 { continue }
-            let sc = max(1, W / 500), alpha = cl.a * 0.8 * (1 - c.fog * 0.3)
+            let sc = max(1, W / 500), alpha = cl.a * 0.66 * (1 - c.fog * 0.3)
+            let baseY = cl.y * H * 0.8
+            let light = Color(red: tone.0, green: tone.1, blue: tone.2)
+            let shade = Color(red: tone.0 * 0.62, green: tone.1 * 0.66, blue: tone.2 * 0.78)
+            // soft shadowed underside
+            let bw = cl.w * sc * 0.95, bh = cl.w * sc * 0.16
+            ctx.fill(Path(ellipseIn: CGRect(x: cl.x * W - bw / 2, y: baseY - bh * 0.35, width: bw, height: bh)),
+                     with: .radialGradient(Gradient(colors: [shade.opacity(0.55 * alpha), shade.opacity(0)]), center: CGPoint(x: cl.x * W, y: baseY + bh * 0.15), startRadius: 0, endRadius: bw / 2))
             for b in cl.blobs {
-                let cx = cl.x * W + b.0 * cl.w * sc, cy = cl.y * H * 0.8 + b.1 * cl.w * sc * 0.6, r = b.2 * cl.w * sc * 0.62
-                let col = Color(red: tone.0, green: tone.1, blue: tone.2)
-                ctx.fill(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)),
-                         with: .radialGradient(Gradient(stops: [.init(color: col.opacity(0.9 * alpha), location: 0), .init(color: col.opacity(0.42 * alpha), location: 0.55), .init(color: col.opacity(0), location: 1)]),
-                                               center: CGPoint(x: cx, y: cy - r * 0.2), startRadius: r * 0.1, endRadius: r))
+                let cx = cl.x * W + b.0 * cl.w * sc, r = b.2 * cl.w * sc, cy = baseY + b.1 * cl.w * sc
+                let rect = CGRect(x: cx - r, y: cy - r * 0.82, width: r * 2, height: r * 1.64)   // slightly flattened puffs
+                ctx.fill(Path(ellipseIn: rect),
+                         with: .radialGradient(Gradient(stops: [.init(color: light.opacity(0.95 * alpha), location: 0), .init(color: light.opacity(0.7 * alpha), location: 0.5),
+                                                                .init(color: shade.opacity(0.25 * alpha), location: 0.85), .init(color: shade.opacity(0), location: 1)]),
+                                               center: CGPoint(x: cx - r * 0.1, y: cy - r * 0.4), startRadius: 0, endRadius: r * 1.05))
             }
         }
         stats.clouds = want
