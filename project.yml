@@ -35,12 +35,12 @@ targets:
     info:
       path: NWSWeather/Info.plist
       properties:
-        CFBundleDisplayName: Weather
+        CFBundleDisplayName: Snowflake
         UILaunchScreen: {}
         CFBundleURLTypes: [{CFBundleURLName: app.nwsweather, CFBundleURLSchemes: [nwsweather]}]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        NSLocationWhenInUseUsageDescription: Weather uses your location to show National Weather Service forecasts for where you are.
+        NSLocationWhenInUseUsageDescription: Snowflake uses your location to show National Weather Service forecasts for where you are.
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         ITSAppUsesNonExemptEncryption: false
@@ -70,7 +70,7 @@ targets:
     info:
       path: NWSWeatherWidget/Info.plist
       properties:
-        CFBundleDisplayName: Weather
+        CFBundleDisplayName: Snowflake
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

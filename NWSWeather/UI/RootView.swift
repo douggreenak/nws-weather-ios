@@ -11,6 +11,7 @@ struct RootView: View {
     @State private var sheet: SheetKind?
     @State private var scrolled = false
     @State private var pageID: UUID?
+    @State private var tilt = TiltSensor()
 
     var body: some View {
         let place = model.selectedPlace
@@ -42,13 +43,18 @@ struct RootView: View {
             model.fx.switchPlace(model.sky(for: model.selectedPlace))
             withAnimation(.snappy) { pageID = id }; Task { await model.load(model.selectedPlace) } }
         .onChange(of: pageID) { _, id in if let id, id != model.selectedID { model.selectedID = id } }
-        .onChange(of: scenePhase) { _, p in if p == .active { model.loadAllStale(); model.applyPendingSelection() } }
+        .onChange(of: scenePhase) { _, p in
+            if p == .active { model.loadAllStale(); model.applyPendingSelection(); if UserDefaults.standard.string(forKey: "demoTilt") == nil { tilt.start { model.fx.tilt = $0 } } }
+            else { tilt.stop(); model.fx.tilt = 0 }
+        }
         .onOpenURL { url in
             if url.scheme == "nwsweather", url.host == "place", let id = UUID(uuidString: url.lastPathComponent), model.places.contains(where: { $0.id == id }) { model.selectedID = id }
         }
         .task {
             pageID = model.selectedID
             model.fx.snap()
+            if let t = UserDefaults.standard.string(forKey: "demoTilt").flatMap(Double.init) { model.fx.tilt = t }   // test hook: fixed tilt, no sensor
+            else { tilt.start { model.fx.tilt = $0 } }
             Task.detached(priority: .utility) { _ = Cities.search("zz") }   // warm the place index so the first search opens instantly
             if UserDefaults.standard.bool(forKey: "prefillSnow") { try? await Task.sleep(for: .seconds(1.5)); model.fx.prefillSnow(9) }
             model.loadAllStale()

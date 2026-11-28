@@ -29,6 +29,7 @@
 		60ACDFEC17F4295F1599CB4E /* Shake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ECD52EC8AB9F94049BDE50F /* Shake.swift */; };
 		62BA3CCF0F0D20393002302E /* Astro.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2BDAEF8F0483F5438DC1B80 /* Astro.swift */; };
 		66E3AFF6C5649E1EA34DE57E /* NWSClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 087F15DF9BB554E915815F29 /* NWSClient.swift */; };
+		6789D26EF0805D0347839FB2 /* Tilt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A223F5FD39FA8DDCCBE6840 /* Tilt.swift */; };
 		6C2371B95C764971ECCCD8B2 /* RadarRegion.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF84E6960DB137AEC971D44A /* RadarRegion.swift */; };
 		6CDAC180CD5BA94B0BCA8E20 /* Places.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6490FA5DA178C1B791F5F1D7 /* Places.swift */; };
 		6D62733EEFA074EA975A2F48 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B47DA8D78B585298EEC68C22 /* AppModel.swift */; };
@@ -67,6 +68,7 @@
 		CA0FD18DA3C44659E0A8FE4C /* Condition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2237DF2B262CF4C33EEFEBA2 /* Condition.swift */; };
 		CDE00EBAD1E7F7D29E97840E /* Places.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6490FA5DA178C1B791F5F1D7 /* Places.swift */; };
 		D1ECF21AB181D1ED4134500C /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3E7139FF3D4C61B2BACF0482 /* AppIcon.icon */; };
+		D2024440318D59DB9B487E5B /* Tilt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A223F5FD39FA8DDCCBE6840 /* Tilt.swift */; };
 		D2D09EFC198BC2AA5628E4A4 /* FXViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9208A76BA9F6161CFEB8CDA /* FXViews.swift */; };
 		DA1F6007C2A72BA6A8BD4F6A /* OpenMeteo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C647E6FF193CDD072FC0C8C /* OpenMeteo.swift */; };
 		DAA9554E461A708A7611109A /* OpenMeteo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C647E6FF193CDD072FC0C8C /* OpenMeteo.swift */; };
@@ -145,6 +147,7 @@
 		8452951D4015DE46E84A36F1 /* WidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetViews.swift; sourceTree = "<group>"; };
 		8B168B4CE21E3B89D5C3CCF8 /* NWSWeatherApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NWSWeatherApp.swift; sourceTree = "<group>"; };
 		96B717F55E89553F10CD3F75 /* WeatherData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherData.swift; sourceTree = "<group>"; };
+		9A223F5FD39FA8DDCCBE6840 /* Tilt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tilt.swift; sourceTree = "<group>"; };
 		9A8BF8B13B5B068054427ED4 /* places.csv */ = {isa = PBXFileReference; path = places.csv; sourceTree = "<group>"; };
 		9FF1F4A1AD7ED3E02A9001DA /* NWSWeatherWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NWSWeatherWidget.entitlements; sourceTree = "<group>"; };
 		A2BDAEF8F0483F5438DC1B80 /* Astro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Astro.swift; sourceTree = "<group>"; };
@@ -281,6 +284,7 @@
 				BF84E6960DB137AEC971D44A /* RadarRegion.swift */,
 				05E4F53E78771511970E1461 /* SharedStore.swift */,
 				0B68C3BD1C88FB9D821EF553 /* SkyTheme.swift */,
+				9A223F5FD39FA8DDCCBE6840 /* Tilt.swift */,
 				F806CC0CA6F3B9D85FB9271A /* Units.swift */,
 				96B717F55E89553F10CD3F75 /* WeatherData.swift */,
 				CF712E41254F6577885F0DE7 /* WeatherLoader.swift */,
@@ -479,6 +483,7 @@
 				033A4847A94FCB8B34F6BD4B /* SharedStore.swift in Sources */,
 				9ECA06DD1E73C5B486D6EEC9 /* SkyTheme.swift in Sources */,
 				2C69820C2E9E8E74E1444EA0 /* Theme.swift in Sources */,
+				D2024440318D59DB9B487E5B /* Tilt.swift in Sources */,
 				B1775537E8AACADB00BB4ABA /* Units.swift in Sources */,
 				B91C3864B9660954E49FC905 /* WeatherData.swift in Sources */,
 				B65A52FEEA1ACC100CD92828 /* WeatherLoader.swift in Sources */,
@@ -538,6 +543,7 @@
 				26E622390FA84868E67B55C4 /* SkyTheme.swift in Sources */,
 				AF1336B965AA989938A8BC95 /* Theme.swift in Sources */,
 				00E7CB2B0A31F4928AD25104 /* Tiles.swift in Sources */,
+				6789D26EF0805D0347839FB2 /* Tilt.swift in Sources */,
 				3B2F629DA773FE9187AD1BD0 /* Units.swift in Sources */,
 				98448A2FAFBA488D7AD0D12F /* WeatherData.swift in Sources */,
 				B183ED43C86D18452DDBCB86 /* WeatherIntents.swift in Sources */,

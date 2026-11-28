@@ -54,7 +54,7 @@ struct Provider: AppIntentTimelineProvider {
 struct WeatherWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: "WeatherWidget", intent: SelectPlaceIntent.self, provider: Provider()) { WeatherWidgetView(entry: $0) }
-            .configurationDisplayName("Weather")
+            .configurationDisplayName("Snowflake")
             .description("Current conditions and forecast for a saved location. U.S. places use only the National Weather Service.")
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }

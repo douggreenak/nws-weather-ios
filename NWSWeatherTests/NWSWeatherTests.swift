@@ -308,6 +308,36 @@ final class NWSWeatherTests: XCTestCase {
         XCTAssertGreaterThan(sawRunner, 0, "beads should run down the glass")
         XCTAssertEqual(e.stats.maxPile, 0, "rain never piles snow")
     }
+    func testTiltSlidesSnowAndSpills() {
+        let e = makeEngine(.snow); e.speed = 20
+        var t = sim(e, seconds: 25, from: Date())
+        XCTAssertGreaterThan(e.stats.maxPile, 4)
+        let level = e.stats.maxPile
+        e.tilt = 1
+        t = sim(e, seconds: 1, from: t)
+        XCTAssertGreaterThan(e.stats.falling, 0, "snow spills off the low side")
+        t = sim(e, seconds: 8, from: t)
+        e.tilt = 0; _ = sim(e, seconds: 1, from: t)
+        XCTAssertLessThanOrEqual(e.stats.maxPile, level + 0.5)
+    }
+    func testFrostGrowsWhenFreezingAndMeltsWhenWarm() {
+        let e = makeEngine(.clear); e.speed = 20
+        e.apply(SkyState(wx: WX.scenario(.clear), altitude: 40, windX: 0, tempF: 10)); e.snap()
+        var t = sim(e, seconds: 30, from: Date())
+        XCTAssertGreaterThan(e.stats.maxFrost, 0.5, "frost spreads over the tiles in the cold")
+        e.apply(SkyState(wx: WX.scenario(.clear), altitude: 40, windX: 0, tempF: 60)); e.snap()
+        t = sim(e, seconds: 40, from: t)
+        XCTAssertEqual(e.stats.maxFrost, 0, accuracy: 0.001, "no frost above freezing")
+    }
+    func testSnowBuildsGraduallyWithoutJumping() {
+        let e = makeEngine(.snow)
+        var t = Date(), last = 0.0, worst = 0.0
+        var series: [Double] = []
+        for _ in 0..<120 { t = sim(e, seconds: 1, from: t); series.append((e.stats.maxPile * 10).rounded() / 10); worst = max(worst, e.stats.maxPile - last); last = e.stats.maxPile }
+        XCTAssertLessThan(worst, 0.45, "the pile grows a little every second, never in a lump")
+        XCTAssertLessThan(series[29], 7, "still building after 30 s, not already full")
+        XCTAssertGreaterThan(series[119], series[29] + 1.5, "and keeps rising")
+    }
     func testThunderFlashes() {
         let e = makeEngine(.thunder); _ = sim(e, seconds: 40, from: Date())
         XCTAssertGreaterThan(e.stats.flashes, 0)

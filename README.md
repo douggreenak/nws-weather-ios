@@ -1,12 +1,12 @@
-# NWS Weather
+# Snowflake
 
 A native **iOS 26 / SwiftUI** weather app in the **Liquid Glass** design language that uses **only National Weather
-Service data**. Snow piles up on the glass cards, icicles grow from them when it freezes, and rain beads, runs and drips
-off them — all simulated live.
+Service data** (for U.S. places). Snow piles up on the glass cards, frost creeps over them when it freezes, and rain beads,
+runs and drips off them. Tilt the phone and it all slides to the low side — all simulated live.
 
 <p align="center">
   <img src="docs/screenshots/s01.png" width="230" alt="Clear day">
-  <img src="docs/screenshots/s03.png" width="230" alt="Blizzard with snow piles and icicles">
+  <img src="docs/screenshots/s03.png" width="230" alt="Blizzard with snow piles">
   <img src="docs/screenshots/s02.png" width="230" alt="Rain dripping off tiles">
 </p>
 
@@ -14,7 +14,7 @@ off them — all simulated live.
 
 | | | |
 |---|---|---|
-| ![Clear day](docs/screenshots/s01.png) **Clear day** | ![Blizzard](docs/screenshots/s03.png) **Snow piles + icicles** | ![Rain](docs/screenshots/s02.png) **Rain on glass** |
+| ![Clear day](docs/screenshots/s01.png) **Clear day** | ![Blizzard](docs/screenshots/s03.png) **Snow piles** | ![Rain](docs/screenshots/s02.png) **Rain on glass** |
 | ![Thunderstorm](docs/screenshots/s04.png) **Thunderstorm** | ![Dusk](docs/screenshots/s05.png) **Dusk** | ![Tiles](docs/screenshots/s13.png) **Detail tiles** |
 | ![Radar](docs/screenshots/s06.png) **Radar on Apple Maps** | ![Temperature](docs/screenshots/s07.png) **Temperature detail** | ![Moon](docs/screenshots/s08.png) **Moon phases** |
 | ![Locations](docs/screenshots/s09.png) **Multiple locations** | ![Wind](docs/screenshots/s10.png) **Wind detail** | ![Discussion](docs/screenshots/s11.png) **Forecast discussion** |
@@ -42,10 +42,11 @@ All effects are drawn by a custom engine (`NWSWeather/FX`) on two `Canvas` layer
 
 | Condition | What happens |
 |---|---|
-| Snow | Flakes wobble down (small ones drift more) and settle exactly where they land, building a per-column height-map pile that slumps, smooths and is capped. Piles are anchored under the card's top edge and follow it while scrolling. |
-| Rain | Drops splash on card tops, bead on the glass, merge into bigger faster runners, run down with trails and drip off the bottom onto the next card. |
-| Cold | When it is near or below freezing, icicles grow from card bottoms (faster when wet), and break/drip when it thaws. Wet snow turns to slush. |
-| **Shake the phone** | Clears snow, rain and icicles from every card, with falling chunks. Precipitation keeps collecting afterwards. |
+| Snow | Flakes wobble down (small ones drift more) and settle exactly where they land, building a per-column height-map pile that slowly grows from nothing, slumps, smooths and is capped. Piles are drawn inside the card, so they move with it while scrolling. |
+| Rain | Drops splash on card tops (the splash is attached to the card), bead on the glass as small lensing drops, grow and merge, then let go and run down in stop-and-go bursts with a wobbling path, swallowing drops on the way and leaving a fading wet streak. Water gathers along the bottom edge into a bulge, necks, pinches off and falls onto the next card. |
+| **Tilt the phone** | The motion sensors give the direction of gravity. Snow slides toward the low side and spills over the corner in chunks, running drops and hanging drops lean and flow sideways, and falling drops and chunks are pulled sideways. |
+| Cold | Below freezing, frost slowly spreads over every card: a white rime from the rim, fern-like crystals growing inward and fine grain. It melts away when it warms up. Wet snow turns to slush. |
+| **Shake the phone** | Clears snow and water from every card, with falling chunks. Precipitation keeps collecting afterwards. |
 | Other | Lightning flashes, fog, haze, wind-slanted precipitation with gusts, and adaptive frame rate (lower in calm weather, paused behind sheets, reduced in Low Power Mode). |
 
 ## Widgets and Shortcuts
@@ -123,7 +124,7 @@ rain cascade, lightning, shake-to-clear, off/reduced modes). `NWSWeatherUITests`
 -demoPlace Anchorage          start at a place          -sim snow|rain|blizzard|thunder|clear
 -demoPlaces "A,B,C"           several places            -simTime Day|Dusk|Night
 -sheet detail-moon            open a sheet              -scrollTo hourly|daily|radar|tiles
--prefillSnow 8                pre-built snow piles      -shakeAt 12   shake after 12 s
+-demoTilt 0.8                fixed tilt (no sensor)    -prefillSnow 8                pre-built snow piles      -shakeAt 12   shake after 12 s
 ```
 
 ## License

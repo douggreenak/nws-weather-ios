@@ -13,7 +13,7 @@ struct SkyState: Equatable {
     var wx: WX
     var altitude: Double
     var windX: Double      // -1...1 horizontal lean of precipitation
-    var tempF: Double = 50 // drives icicles
+    var tempF: Double = 50 // drives frost
     var isDay: Bool { altitude > -1 }
 }
 
@@ -194,7 +194,7 @@ final class AppModel {
         var windX = 0.0
         if let deg = snap?.current.windDeg, let mph = snap?.current.windMph { windX = -sin(deg * .pi / 180) * min(1, mph / 25) }
         if let sim = simByPlace[place.id] { wx = WX.scenario(sim); if windX == 0 { windX = 0.35 } }
-        let temp = snap?.current.tempF ?? 50     // the temperature shown on screen, so icicles only appear when it is actually freezing
+        let temp = snap?.current.tempF ?? 50     // the temperature shown on screen, so frost only appears when it is actually freezing
         return SkyState(wx: wx, altitude: alt, windX: windX, tempF: temp)
     }
 }

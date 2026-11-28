@@ -315,7 +315,7 @@ struct ChartCard: View {
             let plot = proxy.plotFrame.map { g[$0] } ?? g.frame(in: .local)
             ZStack(alignment: .topLeading) {
                 Rectangle().fill(.clear).contentShape(Rectangle())
-                    .gesture(LongPressGesture(minimumDuration: 0.15).sequenced(before: DragGesture(minimumDistance: 0))
+                    .gesture(LongPressGesture(minimumDuration: 0.2, maximumDistance: 8).sequenced(before: DragGesture(minimumDistance: 0))
                         .onChanged { v in if case .second(true, let d?) = v { touchX = min(max(d.location.x, plot.minX), plot.maxX) } }
                         .onEnded { _ in withAnimation(.easeOut(duration: 0.25)) { touchX = nil } })
                 if let x = touchX, let t = proxy.value(atX: x - plot.minX, as: Date.self),

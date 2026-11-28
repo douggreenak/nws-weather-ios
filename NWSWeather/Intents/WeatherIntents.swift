@@ -7,7 +7,7 @@ private func resolve(_ e: PlaceEntity?) throws -> Place {
 enum IntentError: Error, CustomLocalizedStringResourceConvertible {
     case noPlace, unavailable
     var localizedStringResource: LocalizedStringResource {
-        switch self { case .noPlace: "Add a location in the Weather app first."; case .unavailable: "Weather isn't available right now. Check your connection and try again." }
+        switch self { case .noPlace: "Add a location in Snowflake first."; case .unavailable: "Weather isn't available right now. Check your connection and try again." }
     }
 }
 private func load(_ p: Place) async throws -> WeatherSnapshot {
@@ -63,10 +63,10 @@ struct RainCheckIntent: AppIntent {
 
 struct OpenLocationIntent: AppIntent {
     static let title: LocalizedStringResource = "Open Location"
-    static let description = IntentDescription("Opens the Weather app on a saved location.")
+    static let description = IntentDescription("Opens Snowflake on a saved location.")
     static let openAppWhenRun = true
     @Parameter(title: "Location") var place: PlaceEntity
-    static var parameterSummary: some ParameterSummary { Summary("Open \(\.$place) in Weather") }
+    static var parameterSummary: some ParameterSummary { Summary("Open \(\.$place) in Snowflake") }
     func perform() async throws -> some IntentResult {
         SharedStore.pendingSelect = UUID(uuidString: place.id)
         return .result()
