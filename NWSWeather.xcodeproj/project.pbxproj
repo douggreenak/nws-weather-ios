@@ -73,7 +73,7 @@
 		3BE8241CC2AE038AB8DD6E55 /* LocationPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationPage.swift; sourceTree = "<group>"; };
 		3ECD52EC8AB9F94049BDE50F /* Shake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shake.swift; sourceTree = "<group>"; };
 		46834ECCF60D9806EB35B91F /* Tiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tiles.swift; sourceTree = "<group>"; };
-		5BB676C9DD26516FB28FBA61 /* NWSWeather.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NWSWeather.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5BB676C9DD26516FB28FBA61 /* NWSWeather.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NWSWeather.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6490FA5DA178C1B791F5F1D7 /* Places.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Places.swift; sourceTree = "<group>"; };
 		6C3DFA67585E441EC2E56B4C /* Sheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sheets.swift; sourceTree = "<group>"; };
 		78A155E7BAD59B52CF727008 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -82,7 +82,7 @@
 		83782B4C976788A0AFD833C5 /* FXEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FXEngine.swift; sourceTree = "<group>"; };
 		8B168B4CE21E3B89D5C3CCF8 /* NWSWeatherApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NWSWeatherApp.swift; sourceTree = "<group>"; };
 		96B717F55E89553F10CD3F75 /* WeatherData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherData.swift; sourceTree = "<group>"; };
-		9A8BF8B13B5B068054427ED4 /* places.csv */ = {isa = PBXFileReference; path = places.csv; sourceTree = "<group>"; };
+		9A8BF8B13B5B068054427ED4 /* places.csv */ = {isa = PBXFileReference; lastKnownFileType = text; path = places.csv; sourceTree = "<group>"; };
 		A2BDAEF8F0483F5438DC1B80 /* Astro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Astro.swift; sourceTree = "<group>"; };
 		A7E78DF86A08D6A2037062F4 /* Cards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cards.swift; sourceTree = "<group>"; };
 		B2526766A1A86BE56BD71E5E /* NWSWeatherUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NWSWeatherUITests.swift; sourceTree = "<group>"; };
@@ -488,6 +488,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = 85687ZHB37;
 				INFOPLIST_FILE = NWSWeather/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -540,6 +541,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = 85687ZHB37;
 				INFOPLIST_FILE = NWSWeather/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (

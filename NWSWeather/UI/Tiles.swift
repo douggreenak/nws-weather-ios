@@ -125,6 +125,35 @@ struct HumidityTile: View {
     }
 }
 
+/// A 270° gauge: dim track, bright arc up to the current reading, tick marks, and a marker that sits exactly on the track.
+struct PressureDial: View {
+    let fraction: Double, value: String, unit: String
+    var body: some View {
+        ZStack {
+            Canvas { ctx, size in
+                let c = CGPoint(x: size.width / 2, y: size.height / 2 - 2), r = min(size.width, size.height) / 2 - 12
+                let start = Angle.degrees(135), full = 270.0
+                func arc(_ frac: Double) -> Path { Path { $0.addArc(center: c, radius: r, startAngle: start, endAngle: .degrees(135 + full * frac), clockwise: false) } }
+                ctx.stroke(arc(1), with: .color(.white.opacity(0.16)), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                if fraction > 0.01 {
+                    ctx.stroke(arc(fraction), with: .conicGradient(Gradient(colors: [Color(red: 0.35, green: 0.8, blue: 1), .white]), center: c, angle: .degrees(135)),
+                               style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                }
+                let a = (135 + full * fraction) * .pi / 180, m = CGPoint(x: c.x + r * cos(a), y: c.y + r * sin(a))
+                ctx.fill(Path(ellipseIn: CGRect(x: m.x - 7, y: m.y - 7, width: 14, height: 14)), with: .color(.black.opacity(0.28)))
+                ctx.fill(Path(ellipseIn: CGRect(x: m.x - 5.5, y: m.y - 5.5, width: 11, height: 11)), with: .color(.white))
+            }
+            VStack(spacing: -1) {
+                Text(value).font(.system(size: 21, weight: .semibold)).monospacedDigit()
+                Text(unit).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+            }.offset(y: -3)
+            Text("Low").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.65)).offset(x: -34, y: 46)
+            Text("High").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.65)).offset(x: 34, y: 46)
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel("Pressure \(value) \(unit)")
+    }
+}
+
 struct PressureTile: View {
     let snap: WeatherSnapshot, units: Units, pid: String
     var body: some View {
@@ -132,17 +161,8 @@ struct PressureTile: View {
         Tile(id: "\(pid).pressure", icon: "gauge.medium", title: "Pressure", kind: .pressure) {
             if let pa = c.pressurePa {
                 let f = clamp((pa - 96500) / (105000 - 96500))
-                ZStack {
-                    Circle().trim(from: 0, to: 0.75).rotation(.degrees(135)).stroke(LinearGradient(colors: [.cyan, .white.opacity(0.9)], startPoint: .leading, endPoint: .trailing), style: StrokeStyle(lineWidth: 7, lineCap: .round)).opacity(0.5)
-                    Circle().fill(.white).frame(width: 9, height: 9).offset(y: -42).rotationEffect(.degrees(-135 + 270 * f)).shadow(radius: 2)
-                    VStack(spacing: -1) {
-                        Text(units.pressure(pa)).font(.system(size: 20, weight: .semibold)).monospacedDigit()
-                        Text(units.pressureUnit).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
-                    }
-                    Text("Low").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.7)).offset(x: -26, y: 40)
-                    Text("High").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.7)).offset(x: 26, y: 40)
-                }
-                .frame(width: 96, height: 96).frame(maxWidth: .infinity)
+                PressureDial(fraction: f, value: units.pressure(pa), unit: units.pressureUnit)
+                    .frame(width: 128, height: 112).frame(maxWidth: .infinity)
             } else { Big(value: "--"); Note(text: "No pressure report from the nearest station.") }
         }
     }
