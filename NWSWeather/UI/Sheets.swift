@@ -1,9 +1,12 @@
 import SwiftUI
+import MapKit
 
 struct LocationsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
+    @State private var query = UserDefaults.standard.string(forKey: "searchQuery") ?? ""
+    @State private var found: [Place] = []
+    @State private var searching = false
     var body: some View {
         NavigationStack {
             List {
@@ -22,13 +25,14 @@ struct LocationsSheet: View {
                         .onMove { from, to in model.places.move(fromOffsets: from, toOffset: to) }
                     }
                 } else {
-                    let results = Cities.search(query)
-                    Section(results.isEmpty ? "No matches" : "Results") {
+                    let local = Cities.search(query)
+                    let results = local + found.filter { f in !local.contains { $0.name == f.name && $0.state == f.state } }
+                    Section(results.isEmpty ? (searching ? "Searching…" : "No matches") : "Results") {
                         ForEach(results) { p in
                             Button { model.add(p); dismiss() } label: { HStack { Text(p.name); Spacer(); Text(p.state).foregroundStyle(.secondary) } }
                                 .accessibilityIdentifier("result.\(p.name).\(p.state)")
                         }
-                        if results.isEmpty { Text("Search U.S. cities, or enter coordinates like “61.2, -149.9”.").font(.footnote).foregroundStyle(.secondary) }
+                        if results.isEmpty { if !searching { Text("Search U.S. cities and towns, or enter coordinates like “61.2, -149.9”.").font(.footnote).foregroundStyle(.secondary) } }
                     }
                 }
             }
@@ -40,9 +44,28 @@ struct LocationsSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("btn.done") }
             }
             .task { for p in model.places { await model.loadQuick(p) } }
+            .task(id: query) { await lookup() }
         }
         .accessibilityIdentifier("sheet.locations")
     }
+    /// Name → coordinates only (MapKit geocoding, US results). All weather data still comes from the NWS.
+    private func lookup() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 3, Cities.search(q).count < 5 else { found = []; return }
+        searching = true; defer { searching = false }
+        try? await Task.sleep(for: .milliseconds(350))
+        if Task.isCancelled { return }
+        let req = MKLocalSearch.Request(); req.naturalLanguageQuery = q; req.resultTypes = [.address, .pointOfInterest]
+        guard let resp = try? await MKLocalSearch(request: req).start() else { return }
+        var out: [Place] = []
+        for m in resp.mapItems {
+            let pm = m.placemark
+            guard pm.isoCountryCode == "US", let name = pm.locality ?? m.name, let st = pm.administrativeArea else { continue }
+            if !out.contains(where: { $0.name == name && $0.state == st }) { out.append(Place(name: name, state: st, lat: pm.coordinate.latitude, lon: pm.coordinate.longitude)) }
+        }
+        found = out
+    }
+
     private func row(_ p: Place) -> some View {
         let snap = model.snapshots[p.id], q = model.quick[p.id]
         let wx = snap?.current.wx ?? q?.wx
