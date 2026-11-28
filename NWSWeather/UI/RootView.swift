@@ -85,7 +85,7 @@ struct RootView: View {
             LazyHStack(spacing: 0) {
                 ForEach(model.places) { p in
                     LocationPage(place: p,
-                                 onScroll: { y in if p.id == model.selectedID { let s = y > 150; if s != scrolled { withAnimation(.snappy) { scrolled = s } } } },
+                                 onScroll: { y in if p.id == model.selectedID { model.fx.scrollY = Double(y) }; if p.id == model.selectedID { let s = y > 150; if s != scrolled { withAnimation(.snappy) { scrolled = s } } } },
                                  openAlert: { sheet = .alert($0) }, openDiscussion: { sheet = .discussion }, openDetail: { sheet = .detail($0) })
                         .containerRelativeFrame(.horizontal).id(p.id)
                 }

@@ -29,15 +29,11 @@ final class FXEngine {
     // Configuration
     var mode: EffectsMode = .full
     var speed = 1.0                       // time-lapse multiplier for accumulation
-    var surfaces: [String: FXSurface] = [:] { didSet { noteSurfaceUpdate(old: oldValue) } }
-    private var surfStamp = CFAbsoluteTimeGetCurrent()
-    private var surfVel: [String: Double] = [:]          // vertical px/s, from successive layout updates
-    private func noteSurfaceUpdate(old: [String: FXSurface]) {
-        let now = CFAbsoluteTimeGetCurrent(), dt = now - surfStamp
-        guard dt > 0.002 else { return }
-        for (id, s) in surfaces { if let o = old[id] { let v = Double(s.rect.minY - o.rect.minY) / dt; surfVel[id] = (surfVel[id] ?? 0) * 0.4 + v * 0.6 } }
-        surfStamp = now
-    }
+    /// Card frames as of the last layout pass, and the scroll offset at that moment. Between layout passes the cards are
+    /// moved by the live scroll offset, so snow stays glued to its tile instead of trailing a frame behind.
+    var surfaces: [String: FXSurface] = [:] { didSet { surfScroll = scrollY } }
+    var scrollY: Double = 0
+    private var surfScroll: Double = 0
     var topInset: CGFloat = 70
     var overlayOffset: CGPoint = .zero    // difference between global and canvas origin
     var seed: UInt64 = 1
@@ -130,11 +126,9 @@ final class FXEngine {
 
     // MARK: Surfaces
     private func visibleSurfaces() -> [FXSurface] {
-        // Layout updates arrive a frame behind the display; extrapolate by the scroll velocity so piles stay glued to their tiles.
-        let age = CFAbsoluteTimeGetCurrent() - surfStamp
-        let lead = max(0, min(0.034, age)) * max(0, 1 - age / 0.08)
+        let dy = CGFloat(surfScroll - scrollY)
         return surfaces.values.map { s -> FXSurface in
-            var q = s; q.rect = s.rect.offsetBy(dx: 0, dy: CGFloat((surfVel[s.id] ?? 0) * lead)); return q
+            var q = s; if !s.pinned { q.rect = s.rect.offsetBy(dx: 0, dy: dy) }; return q
         }.filter { s in
             let r = s.rect
             return r.width >= 60 && r.height >= 30 && r.maxY > -40 && r.minY < size.height + 40 && r.maxX > 0 && r.minX < size.width
